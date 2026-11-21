@@ -23,6 +23,7 @@ struct Session {
     queue: Vec<VocabEntry>,
     index: usize,
     revealed: bool,
+    skipped: usize,
 }
 
 impl Session {
@@ -74,6 +75,9 @@ struct Ui {
     audio: Rc<Audio>,
     session: RefCell<Session>,
     mode: Cell<Mode>,
+    quiz_button: gtk::ToggleButton,
+    write_button: gtk::ToggleButton,
+    mode_switch: gtk::Box,
     rng: RefCell<u64>,
     correct_index: Cell<usize>,
     made_mistake: Cell<bool>,
@@ -153,6 +157,7 @@ pub fn build(app: &adw::Application) {
     write_button.set_tooltip_text(Some("Write the character from the pinyin and translation"));
     mode_switch.append(&quiz_button);
     mode_switch.append(&write_button);
+    mode_switch.set_visible(false);
 
     let search_entry = gtk::SearchEntry::new();
     search_entry.set_placeholder_text(Some("Search pinyin, hanzi or meaning"));
@@ -343,6 +348,9 @@ pub fn build(app: &adw::Application) {
         audio,
         session: RefCell::new(Session::default()),
         mode: Cell::new(Mode::Quiz),
+        quiz_button: quiz_button.clone(),
+        write_button: write_button.clone(),
+        mode_switch: mode_switch.clone(),
         rng: RefCell::new(seed_rng()),
         correct_index: Cell::new(0),
         made_mistake: Cell::new(false),
@@ -470,76 +478,7 @@ pub fn build(app: &adw::Application) {
     key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
     {
         let ui = Rc::clone(&ui);
-        key_controller.connect_key_pressed(move |_, keyval, _, _| {
-            let on_review = ui
-                .stack
-                .visible_child_name()
-                .map(|name| name.as_str() == "review")
-                .unwrap_or(false);
-            if !on_review {
-                return glib::Propagation::Proceed;
-            }
-
-            let Some(character) = keyval.to_unicode() else {
-                return glib::Propagation::Proceed;
-            };
-
-            if character.eq_ignore_ascii_case(&'p') {
-                if crate::audio::ENABLED {
-                    ui.play_current();
-                }
-                return glib::Propagation::Stop;
-            }
-
-            let mode = ui.mode.get();
-            let revealed = ui.session.borrow().revealed;
-
-            match mode {
-                Mode::Quiz => {
-                    if revealed {
-                        if matches!(character, ' ' | '\r' | '\n') {
-                            ui.continue_after_answer();
-                            return glib::Propagation::Stop;
-                        }
-                        return glib::Propagation::Proceed;
-                    }
-
-                    if character == ' ' {
-                        return glib::Propagation::Stop;
-                    }
-
-                    let index = match character {
-                        '1' => Some(0),
-                        '2' => Some(1),
-                        '3' => Some(2),
-                        '4' => Some(3),
-                        _ => None,
-                    };
-                    if let Some(index) = index {
-                        ui.answer(index);
-                        glib::Propagation::Stop
-                    } else {
-                        glib::Propagation::Proceed
-                    }
-                },
-                Mode::Write => {
-                    if revealed {
-                        if matches!(character, ' ' | '\r' | '\n') {
-                            ui.continue_after_answer();
-                            return glib::Propagation::Stop;
-                        }
-                        return glib::Propagation::Proceed;
-                    }
-
-                    if character.eq_ignore_ascii_case(&'h') {
-                        ui.writing_pad.hint();
-                        return glib::Propagation::Stop;
-                    }
-
-                    glib::Propagation::Proceed
-                },
-            }
-        });
+        key_controller.connect_key_pressed(move |_, keyval, _, _| ui.key_pressed(keyval));
     }
     window.add_controller(key_controller);
 
@@ -548,6 +487,105 @@ pub fn build(app: &adw::Application) {
 }
 
 impl Ui {
+    /// Route a key press by screen first, then by review phase.  Keeping the
+    /// two levels separate makes it easy to add shortcuts for other screens
+    /// without leaving the review-specific state machine.
+    fn key_pressed(self: &Rc<Self>, keyval: gtk::gdk::Key) -> glib::Propagation {
+        let Some(character) = keyval.to_unicode() else {
+            return glib::Propagation::Proceed;
+        };
+
+        match self.stack.visible_child_name().as_deref() {
+            Some("review") => self.review_key_pressed(character),
+            // Groups, group cards, search and summary currently keep their own
+            // focused widgets. Add page-specific shortcuts here when needed.
+            _ => glib::Propagation::Proceed,
+        }
+    }
+
+    fn review_key_pressed(self: &Rc<Self>, character: char) -> glib::Propagation {
+        if character.eq_ignore_ascii_case(&'p') {
+            if crate::audio::ENABLED {
+                self.play_current();
+            }
+            return glib::Propagation::Stop;
+        }
+
+        if character.eq_ignore_ascii_case(&'q') {
+            self.switch_mode(Mode::Quiz);
+            return glib::Propagation::Stop;
+        }
+        if character.eq_ignore_ascii_case(&'w') {
+            self.switch_mode(Mode::Write);
+            return glib::Propagation::Stop;
+        }
+
+        if self.session.borrow().revealed {
+            return self.revealed_key_pressed(character);
+        }
+
+        match self.mode.get() {
+            Mode::Quiz => self.quiz_key_pressed(character),
+            Mode::Write => self.write_key_pressed(character),
+        }
+    }
+
+    fn revealed_key_pressed(self: &Rc<Self>, character: char) -> glib::Propagation {
+        if matches!(character, ' ' | '\r' | '\n') {
+            self.continue_after_answer();
+            return glib::Propagation::Stop;
+        }
+        if character.eq_ignore_ascii_case(&'r') {
+            self.show_current();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    }
+
+    fn quiz_key_pressed(self: &Rc<Self>, character: char) -> glib::Propagation {
+        if character == ' ' {
+            self.session.borrow_mut().skipped += 1;
+            self.advance();
+            return glib::Propagation::Stop;
+        }
+
+        let index = match character {
+            '1' => 0,
+            '2' => 1,
+            '3' => 2,
+            '4' => 3,
+            _ => return glib::Propagation::Proceed,
+        };
+        self.answer(index);
+        glib::Propagation::Stop
+    }
+
+    fn write_key_pressed(&self, character: char) -> glib::Propagation {
+        if character.eq_ignore_ascii_case(&'h') {
+            self.writing_pad.hint();
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    }
+
+    /// Switch modes through the header toggle so its active state stays in
+    /// sync.  If the requested mode is already active and the answer is
+    /// revealed, repeat the current entry instead.
+    fn switch_mode(&self, mode: Mode) {
+        let button = match mode {
+            Mode::Quiz => &self.quiz_button,
+            Mode::Write => &self.write_button,
+        };
+        if button.is_active() {
+            if self.session.borrow().revealed {
+                self.show_current();
+            }
+        } else {
+            button.set_active(true);
+        }
+    }
+
     fn populate_groups(self: &Rc<Self>) {
         while let Some(child) = self.groups_box.first_child() {
             self.groups_box.remove(&child);
@@ -572,6 +610,7 @@ impl Ui {
     }
 
     fn open_group(self: &Rc<Self>, group: GroupSummary) {
+        self.mode_switch.set_visible(false);
         self.current_group.replace(Some(group.clone()));
         self.group_title.set_text(&group.name);
         let group_mastery = self.db.group_mastery(&group.id).unwrap_or(0);
@@ -655,6 +694,7 @@ impl Ui {
             queue: entries,
             index: 0,
             revealed: false,
+            skipped: 0,
         };
         self.stack.set_visible_child_name("review");
         self.back_button.set_visible(true);
@@ -663,6 +703,7 @@ impl Ui {
     }
 
     fn show_current(&self) {
+        self.mode_switch.set_visible(true);
         let payload = {
             let session = self.session.borrow();
             session
@@ -702,7 +743,8 @@ impl Ui {
                     self.meaning.set_visible(false);
                     self.audio_button.set_visible(false);
                     self.audio_prompt_panel.set_visible(true);
-                    self.hint.set_text("Audio prompt · 1–4 choose · P replay");
+                    self.hint
+                        .set_text("Audio prompt · 1–4 choose · P replay · Q/W mode");
                     self.play_current();
                 } else {
                     self.glyph.set_visible(true);
@@ -715,11 +757,11 @@ impl Ui {
                     self.pinyin.set_visible(false);
                     self.meaning.set_visible(false);
                     self.hint.set_text(if self.audio_prompt.get() {
-                        "Audio prompt unavailable for this entry · 1–4 choose"
+                        "Audio prompt unavailable · 1–4 choose · Q/W mode"
                     } else if has_audio {
-                        "1–4 choose · P plays · Space continues"
+                        "1–4 choose · P plays · Space continues · Q/W mode"
                     } else {
-                        "1–4 choose · Space continues"
+                        "1–4 choose · Space continues · Q/W mode"
                     });
                 }
             },
@@ -737,8 +779,9 @@ impl Ui {
                     self.meaning.set_visible(false);
                     self.audio_button.set_visible(false);
                     self.audio_prompt_panel.set_visible(true);
-                    self.hint
-                        .set_text("Audio prompt · write what you hear · H hint · P replay");
+                    self.hint.set_text(
+                        "Audio prompt · write what you hear · H hint · P replay · Q/W mode",
+                    );
                     self.play_current();
                 } else {
                     self.glyph.set_visible(false);
@@ -746,11 +789,11 @@ impl Ui {
                     self.pinyin.set_visible(true);
                     self.meaning.set_visible(true);
                     self.hint.set_text(if self.audio_prompt.get() {
-                        "Audio prompt unavailable for this entry · write from memory"
+                        "Audio prompt unavailable · write from memory · Q/W mode"
                     } else if has_audio {
-                        "Write from memory · H hint · P plays"
+                        "Write from memory · H hint · P plays · Q/W mode"
                     } else {
-                        "Write from memory · H hint"
+                        "Write from memory · H hint · Q/W mode"
                     });
                 }
             },
@@ -823,9 +866,9 @@ impl Ui {
         }
 
         self.hint.set_text(if correct {
-            "Correct — Space to continue"
+            "Correct — Space continues · R repeats · Q/W switch mode"
         } else {
-            "Mistakes — Space to continue"
+            "Mistakes — Space continues · R repeats · Q/W switch mode"
         });
         self.continue_button.set_visible(true);
         self.continue_button.grab_focus();
@@ -920,9 +963,9 @@ impl Ui {
 
             let missed = self.made_mistake.get();
             self.hint.set_text(if missed {
-                "Missed one — Space to continue"
+                "Missed one — Space continues · R repeats · Q/W switch mode"
             } else {
-                "Correct — Space to continue"
+                "Correct — Space continues · R repeats · Q/W switch mode"
             });
             self.continue_button.set_visible(true);
             self.play_current();
@@ -975,7 +1018,7 @@ impl Ui {
     fn finish(&self) {
         let (title, description) = {
             let session = self.session.borrow();
-            let count = session.index;
+            let count = session.index.saturating_sub(session.skipped);
             if count == 1 {
                 ("Group complete", "1 symbol trained.".to_string())
             } else {
@@ -986,6 +1029,7 @@ impl Ui {
         self.summary.set_title(title);
         self.summary.set_description(Some(&description));
         self.stack.set_visible_child_name("summary");
+        self.mode_switch.set_visible(false);
         self.back_button.set_visible(true);
     }
 
@@ -1000,7 +1044,9 @@ impl Ui {
             "search" => {
                 self.search_entry.set_text("");
             },
-            "group" => self.show_groups(),
+            "group" => {
+                self.show_groups();
+            },
             "review" | "summary" => {
                 let has_group = self.current_group.borrow().is_some();
                 if has_group {
@@ -1014,6 +1060,7 @@ impl Ui {
     }
 
     fn show_groups(self: &Rc<Self>) {
+        self.mode_switch.set_visible(false);
         self.stack.set_visible_child_name("groups");
         self.back_button.set_visible(false);
         self.current_group.replace(None);
@@ -1213,6 +1260,7 @@ impl Ui {
                 .take()
                 .unwrap_or_else(|| "groups".to_string());
             self.stack.set_visible_child_name(&previous);
+            self.mode_switch.set_visible(previous == "review");
             self.back_button.set_visible(previous != "groups");
         }
     }
@@ -1236,6 +1284,7 @@ impl Ui {
                 .unwrap_or_else(|| "groups".to_string());
             self.search_return.replace(Some(previous));
             self.stack.set_visible_child_name("search");
+            self.mode_switch.set_visible(false);
             self.back_button.set_visible(true);
         }
 
@@ -1596,7 +1645,7 @@ fn build_review() -> ReviewWidgets {
     card.append(&stage);
     card.append(writing_pad.root());
 
-    let hint = gtk::Label::new(Some("1–4 choose · P plays · Space continues"));
+    let hint = gtk::Label::new(Some("1–4 choose · Space continues · Q/W mode"));
     hint.add_css_class("hint");
     hint.set_halign(gtk::Align::Center);
     hint.set_wrap(true);
