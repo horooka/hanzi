@@ -5,8 +5,8 @@ Rust, GTK4, and libadwaita. Groups of characters and words are trained in
 shuffled order, or any single entry can be picked independently. There are two
 input modes — pick the translation or write the entry.
 
-The deck follows the HSK 3.0 2025 syllabus and currently covers levels 1–5:
-1,527 characters and 2,770 multi-character words.
+The deck follows the HSK 3.0 2025 syllabus and covers levels 1–9:
+3,088 characters and 9,395 multi-character words.
 
 ![Groups](screenshots/groups.png)
 

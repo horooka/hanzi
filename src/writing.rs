@@ -93,6 +93,7 @@ pub struct WritingPad {
 impl WritingPad {
     pub fn new() -> Rc<Self> {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        root.add_css_class("writing-pad");
         root.set_halign(gtk::Align::Center);
         root.set_margin_top(2);
 
@@ -110,6 +111,7 @@ impl WritingPad {
         canvas_holder.set_margin_top(2);
 
         let area = gtk::DrawingArea::new();
+        area.add_css_class("writing-canvas");
         area.set_content_width(CANVAS_SIZE);
         area.set_content_height(CANVAS_SIZE);
         area.set_cursor_from_name(Some("crosshair"));

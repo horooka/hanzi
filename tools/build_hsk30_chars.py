@@ -69,6 +69,36 @@ OVERRIDES = {
     "糊": "hu2",   # 糊涂 hú tu
     "辑": "ji2",   # 编辑 biān jí
     "璃": "li2",   # 玻璃 bō li
+    # Level 6 neutral-tone syllables.
+    "寸": "cun4",  # 尺寸 chǐ cùn
+    "稼": "jia4",  # 庄稼 zhuāng jia
+    "矩": "ju3",   # 规矩 guī ju
+    "屈": "qu1",   # 委屈 wěi qu
+    # Level 7–9 neutral-tone syllables and citation fixes.
+    "叭": "ba1",    # 喇叭 lǎ ba
+    "卜": "bu3",    # 占卜 zhān bǔ; 萝卜 luó bo keeps the neutral word
+    "酬": "chou2",  # 报酬 bào chou
+    "瘩": "da2",    # 疙瘩 gē da
+    "丹": "dan1",   # 牡丹 mǔ dan
+    "叨": "dao1",   # 唠叨 láo dao
+    "袱": "fu2",    # 包袱 bāo fu
+    "咐": "fu4",    # 吩咐 fēn fu
+    "咕": "gu1",    # 嘀咕 dí gu
+    "菇": "gu1",    # 蘑菇 mó gu
+    "唬": "hu3",    # 吓唬 xià hu
+    "狸": "li2",    # 狐狸 hú li
+    "窿": "long2",  # 窟窿 kū long
+    "篷": "peng2",  # 帐篷 zhàng peng
+    "裳": "chang2", # 衣裳 yī shang
+    "唆": "suo1",   # 啰唆 luō suo
+    "嗦": "suo1",   # 哆嗦 duō suo
+    "屉": "ti4",    # 抽屉 chōu ti
+    "涂": "tu2",    # 糊涂 hú tu
+    "枉": "wang3",  # 冤枉 yuān wang
+    "婿": "xu4",    # 女婿 nǚ xu
+    "蝇": "ying2",  # 苍蝇 cāng ying
+    "筝": "zheng1", # 风筝 fēng zheng
+    "帚": "zhou3",  # 扫帚 sào zhou
 }
 
 

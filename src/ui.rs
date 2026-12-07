@@ -33,8 +33,9 @@ impl Session {
 }
 
 struct GroupsWidgets {
-    root: gtk::Box,
+    root: gtk::ScrolledWindow,
     groups_box: gtk::Box,
+    custom_groups_box: gtk::Box,
 }
 
 struct GroupPageWidgets {
@@ -85,6 +86,7 @@ struct Ui {
     stack: gtk::Stack,
     back_button: gtk::Button,
     groups_box: gtk::Box,
+    custom_groups_box: gtk::Box,
     group_title: gtk::Label,
     group_subtitle: gtk::Label,
     group_flow: gtk::FlowBox,
@@ -108,6 +110,8 @@ struct Ui {
     custom_group_popover: gtk::Popover,
     custom_group_box: gtk::Box,
     search_entry: gtk::SearchEntry,
+    search_filter_check: gtk::CheckButton,
+    search_filter_row: gtk::Box,
     search_results: gtk::Box,
     search_return: RefCell<Option<String>>,
     writing_pad: Rc<WritingPad>,
@@ -164,6 +168,18 @@ pub fn build(app: &adw::Application) {
     search_entry.set_tooltip_text(Some("Search pinyin, characters, words or meanings"));
     search_entry.set_width_chars(18);
     search_entry.set_max_width_chars(24);
+    search_entry.add_css_class("search-entry");
+
+    let search_filter_check = gtk::CheckButton::with_label("Search within group");
+    search_filter_check.set_halign(gtk::Align::Center);
+    search_filter_check.add_css_class("search-filter-check");
+
+    let search_filter_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    search_filter_row.set_halign(gtk::Align::Center);
+    search_filter_row.set_margin_top(12);
+    search_filter_row.set_margin_bottom(4);
+    search_filter_row.append(&search_filter_check);
+    search_filter_row.set_visible(false);
 
     let search_results = gtk::Box::new(gtk::Orientation::Vertical, 2);
     search_results.set_halign(gtk::Align::Center);
@@ -172,11 +188,17 @@ pub fn build(app: &adw::Application) {
     search_results.set_margin_start(12);
     search_results.set_margin_end(12);
     search_results.set_size_request(560, -1);
+    search_results.add_css_class("search-results");
 
     let search_root = gtk::ScrolledWindow::new();
     search_root.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     search_root.set_vexpand(true);
     search_root.set_child(Some(&search_results));
+
+    let search_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    search_page.set_vexpand(true);
+    search_page.append(&search_filter_row);
+    search_page.append(&search_root);
 
     let audio_check = gtk::CheckButton::with_label("Audio prompt");
     audio_check.set_margin_start(6);
@@ -293,6 +315,7 @@ pub fn build(app: &adw::Application) {
     let GroupsWidgets {
         root: groups_root,
         groups_box,
+        custom_groups_box,
     } = build_groups_page();
 
     let GroupPageWidgets {
@@ -333,12 +356,34 @@ pub fn build(app: &adw::Application) {
     stack.add_named(&group_root, Some("group"));
     stack.add_named(&review_root, Some("review"));
     stack.add_named(&summary, Some("summary"));
-    stack.add_named(&search_root, Some("search"));
+    stack.add_named(&search_page, Some("search"));
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&stack));
-    window.set_content(Some(&toolbar));
+
+    let xlarge_root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    xlarge_root.set_vexpand(true);
+    xlarge_root.set_hexpand(true);
+    xlarge_root.append(&toolbar);
+
+    let responsive_root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    responsive_root.set_vexpand(true);
+    responsive_root.set_hexpand(true);
+    responsive_root.append(&xlarge_root);
+    window.set_content(Some(&responsive_root));
+
+    let large = adw::Breakpoint::new(
+        adw::BreakpointCondition::parse("min-width: 1400px").expect("valid large breakpoint"),
+    );
+    large.add_setters(&[(&responsive_root, "css-classes", glib::StrV::from(["large"]))]);
+    window.add_breakpoint(large);
+
+    let xlarge = adw::Breakpoint::new(
+        adw::BreakpointCondition::parse("min-width: 1800px").expect("valid xlarge breakpoint"),
+    );
+    xlarge.add_setters(&[(&xlarge_root, "css-classes", glib::StrV::from(["xlarge"]))]);
+    window.add_breakpoint(xlarge);
 
     let answer_buttons_for_signals = answer_buttons.clone();
 
@@ -358,6 +403,7 @@ pub fn build(app: &adw::Application) {
         stack: stack.clone(),
         back_button: back_button.clone(),
         groups_box,
+        custom_groups_box,
         group_title,
         group_subtitle,
         group_flow,
@@ -381,6 +427,8 @@ pub fn build(app: &adw::Application) {
         custom_group_popover,
         custom_group_box,
         search_entry: search_entry.clone(),
+        search_filter_check: search_filter_check.clone(),
+        search_filter_row: search_filter_row.clone(),
         search_results,
         search_return: RefCell::new(None),
         writing_pad,
@@ -466,6 +514,15 @@ pub fn build(app: &adw::Application) {
         ui.search_entry.connect_changed(move |_| {
             if let Some(ui) = weak.upgrade() {
                 ui.search_changed();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.search_filter_check.connect_toggled(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.search_changed();
+                ui.search_entry.grab_focus();
             }
         });
     }
@@ -590,14 +647,23 @@ impl Ui {
         while let Some(child) = self.groups_box.first_child() {
             self.groups_box.remove(&child);
         }
+        while let Some(child) = self.custom_groups_box.first_child() {
+            self.custom_groups_box.remove(&child);
+        }
 
+        let mut custom_groups = false;
         match self.db.groups() {
             Ok(groups) if !groups.is_empty() => {
                 for group in groups {
                     let card = make_group_card(&group);
                     let ui = Rc::clone(self);
+                    if group.custom {
+                        self.custom_groups_box.append(&card);
+                        custom_groups = true;
+                    } else {
+                        self.groups_box.append(&card);
+                    }
                     card.connect_clicked(move |_| ui.open_group(group.clone()));
-                    self.groups_box.append(&card);
                 }
             },
             Ok(_) => {
@@ -607,10 +673,12 @@ impl Ui {
             },
             Err(error) => eprintln!("hanzi: could not read groups: {error:#}"),
         }
+        self.custom_groups_box.set_visible(custom_groups);
     }
 
     fn open_group(self: &Rc<Self>, group: GroupSummary) {
         self.mode_switch.set_visible(false);
+        self.search_entry.set_visible(true);
         self.current_group.replace(Some(group.clone()));
         self.group_title.set_text(&group.name);
         let group_mastery = self.db.group_mastery(&group.id).unwrap_or(0);
@@ -641,9 +709,9 @@ impl Ui {
             let level = levels.get(&entry.id).copied().unwrap_or(0);
             apply_mastery(&button, level);
             let mut tooltip = if entry.is_word() {
-                format!("{} — {} (word)", entry.display_pinyin(), entry.meaning)
+                format!("{} — {}", entry.display_pinyin(), entry.meaning)
             } else {
-                format!("{} — {} (character)", entry.display_pinyin(), entry.meaning)
+                format!("{} — {}", entry.display_pinyin(), entry.meaning)
             };
             if level > 0 {
                 tooltip.push_str(&format!(" · mastery {level}/5"));
@@ -704,6 +772,7 @@ impl Ui {
 
     fn show_current(&self) {
         self.mode_switch.set_visible(true);
+        self.search_entry.set_visible(false);
         let payload = {
             let session = self.session.borrow();
             session
@@ -731,6 +800,7 @@ impl Ui {
 
         match self.mode.get() {
             Mode::Quiz => {
+                self.stage.remove_css_class("writing-stage");
                 self.stage.set_size_request(-1, 188);
                 self.stage.set_visible_child_name("choices");
                 self.answer_grid.set_visible(true);
@@ -766,6 +836,7 @@ impl Ui {
                 }
             },
             Mode::Write => {
+                self.stage.add_css_class("writing-stage");
                 self.stage.set_size_request(-1, -1);
                 self.stage.set_visible_child_name("reveal");
                 self.answer_grid.set_visible(false);
@@ -913,8 +984,21 @@ impl Ui {
             .position(|text| text == &entry.meaning)
             .unwrap_or(0);
 
-        for (index, label) in self.answer_labels.iter().enumerate() {
-            label.set_text(texts.get(index).map(String::as_str).unwrap_or("—"));
+        for (index, (label, button)) in self
+            .answer_labels
+            .iter()
+            .zip(&self.answer_buttons)
+            .enumerate()
+        {
+            let text = texts.get(index).map(String::as_str).unwrap_or("—");
+            label.set_text(text);
+            // The buttons ellipsize long glosses; keep the full meaning
+            // available on hover. Short ones simply repeat the visible text.
+            if text == "—" {
+                button.set_tooltip_text(None);
+            } else {
+                button.set_tooltip_text(Some(text));
+            }
         }
 
         self.correct_index.set(correct);
@@ -1031,6 +1115,7 @@ impl Ui {
         self.stack.set_visible_child_name("summary");
         self.mode_switch.set_visible(false);
         self.back_button.set_visible(true);
+        self.search_entry.set_visible(true);
     }
 
     fn go_back(self: &Rc<Self>) {
@@ -1061,6 +1146,7 @@ impl Ui {
 
     fn show_groups(self: &Rc<Self>) {
         self.mode_switch.set_visible(false);
+        self.search_entry.set_visible(true);
         self.stack.set_visible_child_name("groups");
         self.back_button.set_visible(false);
         self.current_group.replace(None);
@@ -1262,12 +1348,23 @@ impl Ui {
             self.stack.set_visible_child_name(&previous);
             self.mode_switch.set_visible(previous == "review");
             self.back_button.set_visible(previous != "groups");
+            let can_search = matches!(previous.as_str(), "groups" | "group" | "summary");
+            self.search_entry.set_visible(can_search);
         }
     }
 
     fn search_changed(self: &Rc<Self>) {
         while let Some(child) = self.search_results.first_child() {
             self.search_results.remove(&child);
+        }
+
+        let has_group = self.current_group.borrow().is_some();
+        self.search_filter_row.set_visible(has_group);
+        if !has_group && self.search_filter_check.is_active() {
+            // The toggled signal re-enters with the filter disabled; let that
+            // run finish the search instead of appending results twice.
+            self.search_filter_check.set_active(false);
+            return;
         }
 
         let query = self.search_entry.text();
@@ -1288,9 +1385,18 @@ impl Ui {
             self.back_button.set_visible(true);
         }
 
+        let within_group = if self.search_filter_check.is_active() {
+            if let Some(group) = self.current_group.borrow().clone() {
+                Some(group.id)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let entries = self
             .db
-            .search_entries(query.as_str(), 20)
+            .search_entries(query.as_str(), 20, within_group.as_deref())
             .unwrap_or_default();
         if entries.is_empty() {
             let empty = gtk::Label::new(Some("No matches."));
@@ -1352,13 +1458,14 @@ impl Ui {
 }
 
 fn build_groups_page() -> GroupsWidgets {
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    root.set_halign(gtk::Align::Center);
-    root.set_valign(gtk::Align::Center);
-    root.set_margin_top(24);
-    root.set_margin_bottom(24);
-    root.set_margin_start(24);
-    root.set_margin_end(24);
+    let root = gtk::ScrolledWindow::new();
+    let vbox = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    vbox.set_halign(gtk::Align::Center);
+    vbox.set_valign(gtk::Align::Center);
+    vbox.set_margin_top(24);
+    vbox.set_margin_bottom(24);
+    vbox.set_margin_start(24);
+    vbox.set_margin_end(24);
 
     let hero = gtk::Label::new(Some("汉字"));
     hero.add_css_class("hero-glyph");
@@ -1372,15 +1479,25 @@ fn build_groups_page() -> GroupsWidgets {
     subtitle.set_wrap(true);
     subtitle.set_justify(gtk::Justification::Center);
 
+    let groups_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 20);
+    groups_hbox.set_halign(gtk::Align::Center);
+    groups_hbox.set_margin_top(20);
+
     let groups_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    groups_box.set_halign(gtk::Align::Center);
-    groups_box.set_margin_top(20);
+    groups_hbox.append(&groups_box);
+    let custom_groups_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    groups_hbox.append(&custom_groups_box);
 
-    root.append(&hero);
-    root.append(&subtitle);
-    root.append(&groups_box);
+    vbox.append(&hero);
+    vbox.append(&subtitle);
+    vbox.append(&groups_hbox);
+    root.set_child(Some(&vbox));
 
-    GroupsWidgets { root, groups_box }
+    GroupsWidgets {
+        root,
+        groups_box,
+        custom_groups_box,
+    }
 }
 
 fn build_group_page() -> GroupPageWidgets {
@@ -1421,7 +1538,7 @@ fn build_group_page() -> GroupPageWidgets {
     flow.set_selection_mode(gtk::SelectionMode::None);
     flow.set_column_spacing(8);
     flow.set_row_spacing(8);
-    flow.set_max_children_per_line(10);
+    flow.set_max_children_per_line(20);
     flow.set_min_children_per_line(2);
     flow.set_homogeneous(true);
     flow.set_halign(gtk::Align::Center);
@@ -1586,7 +1703,6 @@ fn build_review() -> ReviewWidgets {
         button.add_css_class("answer-choice");
         button.set_hexpand(true);
         button.set_size_request(200, 64);
-        button.set_tooltip_text(Some(&format!("Choose answer {}", index + 1)));
 
         answer_grid.attach(&button, index % 2, index / 2, 1, 1);
         answer_buttons.push(button);
@@ -1631,6 +1747,7 @@ fn build_review() -> ReviewWidgets {
     reveal.append(&continue_button);
 
     let stage = gtk::Stack::new();
+    stage.add_css_class("review-stage");
     stage.set_vhomogeneous(false);
     stage.set_transition_type(gtk::StackTransitionType::Crossfade);
     stage.set_transition_duration(140);

@@ -11,7 +11,7 @@ community-maintained Chinese-English dictionary.
   CC-CEDICT is Copyright (C) 1997, 1998 Paul Andrew Denisowski and
   contributors; published by MDBG.
 
-Snapshot used: 2026-11-14 (entry count 125413).
+Snapshots used: 2026-11-14 (levels 1–5), 2026-12-08 (level 6), and 2026-12-09 (levels 7–9).
 
 The derived glosses in data/vocab.json are distributed under the same
 CC BY-SA 4.0 terms. The application code remains under its own license.

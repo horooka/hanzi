@@ -12,7 +12,7 @@ Run:
     python tools/build_hsk30_vocab.py \
       --words-csv /tmp/hsk30-2025.csv \
       --cedict /tmp/cedict.txt \
-      --levels 1-5
+      --levels 1-7
 
 The output ``data/vocab.json`` is embedded in the app.  Custom groups and
 mastery live in SQLite, so re-running this script never touches them.  IDs
@@ -36,6 +36,14 @@ LEGACY_IDS = ROOT / "tools" / "legacy-ids.json"
 OUTPUT = ROOT / "data" / "vocab.json"
 
 CJK = re.compile(r"[\u4e00-\u9fff]")
+CJK_RUN = re.compile(r"[\u4e00-\u9fff]+")
+PAREN_CJK = re.compile(r"\([^()]*[\u4e00-\u9fff][^()]*\)")
+REFERENCE_CLAUSE = re.compile(
+    r"^(also written|see\b|used in|used for|short for|derived from|"
+    r"variant of|abbr\. for|opposite:|as in|equivalent of|contraction of|"
+    r"opposed to|compared with|namely|example:|i\.e\.|e\.g\.)",
+    re.IGNORECASE,
+)
 CEDICT_LINE = re.compile(r"^(\S+)\s+(\S+)\s+\[([^\]]+)\]\s+/(.*)/\s*$")
 NUMBERED_SYLLABLE = re.compile(r"^[a-z]+[1-5]$")
 SKIP_DEF = re.compile(
@@ -117,6 +125,51 @@ def cap_meaning(text: str, limit: int = 70) -> str:
     while result.count("(") > result.count(")"):
         result = result[: result.rfind("(")].rstrip(" ;,")
     return result + "…"
+
+
+def sanitize_meaning(text: str) -> str:
+    """Remove quiz hints: Chinese examples, opposites and abbreviation notes."""
+    text = " ".join(text.split())
+
+    # Drop parenthetical groups that contain Chinese characters. Repeat for
+    # nested groups.
+    while True:
+        cleaned = PAREN_CJK.sub("", text)
+        if cleaned == text:
+            break
+        text = cleaned
+
+    # Examples and opposites are useful in a dictionary, but they leak the
+    # answer in a vocabulary trainer.
+    text = re.sub(r",?\s*\bas in\b[^;]*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r";?\s*opposite:[^;]*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r";?\s*example:[^;]*", "", text, flags=re.IGNORECASE)
+
+    clauses: list[str] = []
+    for clause in text.split(";"):
+        clause = clause.strip(" ,")
+        if not clause:
+            continue
+        if CJK_RUN.search(clause):
+            clause = CJK_RUN.sub("", clause)
+            clause = re.sub(r"\s+", " ", clause)
+            clause = re.sub(r"\s+([,.;:!?])", r"\1", clause)
+            clause = clause.strip(" ,;:.")
+            if not clause or REFERENCE_CLAUSE.match(clause):
+                continue
+        clauses.append(clause)
+
+    text = "; ".join(clauses)
+    text = re.sub(r"\(\s*\)", "", text)
+    # Drop a parenthetical left unfinished when its Chinese example was cut.
+    while text.count("(") > text.count(")"):
+        text = text[: text.rfind("(")].rstrip(" ,;:")
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"\s+([,.;:!?])", r"\1", text)
+    text = re.sub(r"\s+…", "…", text)
+    text = re.sub(r";\s*;", ";", text)
+    text = text.strip(" ,;:")
+    return text or "—"
 
 
 def load_cedict(
@@ -248,20 +301,38 @@ def strip_leading_note(text: str) -> str:
 WORD_MEANING_OVERRIDES = {
     # CEDICT only has a usage note for this one.
     "大厦": "large building; mansion; high-rise",
+    "院长": "head of an institution; chair of a board",
+    "师父": "master; qualified worker",
+    "之所以": "the reason why",
 }
 
 CHAR_MEANING_OVERRIDES = {
     # CEDICT's first usable entry is a proper name or a reference note.
-    "巴": "bus (in 大巴); suffix (in 尾巴, 嘴巴)",
-    "啡": "coffee (in 咖啡)",
+    "巴": "bus; nominal suffix",
+    "吧": "modal particle indicating suggestion or surmise; right?",
+    "第": "prefix for ordinal numbers",
+    "乎": "classical particle: in; at; than",
+    "啦": "sentence-final particle",
+    "么": "suffix used in interrogative and indefinite words",
+    "水": "water; river (after a name)",
+    "呀": "particle expressing surprise or doubt",
+    "之": "(possessive particle, literary); him",
+    "啡": "coffee",
     "构": "to construct; to form; structure",
-    "葡": "grape (in 葡萄)",
-    "圾": "garbage; rubbish (in 垃圾)",
-    "垃": "garbage; rubbish (in 垃圾)",
+    "葡": "grape",
+    "圾": "garbage; rubbish",
+    "垃": "garbage; rubbish",
     "奈": "helpless; to bear; how can one help",
     "璃": "glass; glaze",
     "筑": "to build; to construct",
     "戚": "relatives; kin; grief",
+    "凰": "phoenix",
+    "麟": "unicorn; qilin",
+    "狸": "raccoon dog; fox",
+    "喇": "horn; trumpet",
+    "戈": "dagger-axe; halberd",
+    "坝": "dam; embankment; sandbar",
+    "熙": "bright; prosperous",
 }
 
 
@@ -345,8 +416,9 @@ def main() -> int:
     parser.add_argument("--chars", type=pathlib.Path, default=CHARS)
     parser.add_argument("--cedict", type=pathlib.Path, required=True)
     parser.add_argument("--legacy-ids", type=pathlib.Path, default=LEGACY_IDS)
-    parser.add_argument("--levels", default="1-5")
-    parser.add_argument("--version", type=int, default=9)
+    parser.add_argument("--previous", type=pathlib.Path, default=OUTPUT)
+    parser.add_argument("--levels", default="1-7")
+    parser.add_argument("--version", type=int, default=11)
     parser.add_argument("--output", type=pathlib.Path, default=OUTPUT)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -362,7 +434,15 @@ def main() -> int:
         if args.legacy_ids.exists()
         else {}
     )
+    previous: dict[str, dict] = {}
+    if args.previous.exists():
+        previous_file = json.loads(args.previous.read_text(encoding="utf-8"))
+        previous = {
+            entry["simplified"]: entry for entry in previous_file.get("entries", [])
+        }
     allocator = IdAllocator(legacy)
+    allocator.used.update(entry["id"] for entry in previous.values())
+    previous_reused = 0
 
     char_rows, char_problems = read_char_table(args.chars, set(levels))
     if char_problems:
@@ -398,16 +478,27 @@ def main() -> int:
 
         if meaning == "—" and char in single_defs:
             fallback_meaning, fallback_traditional = single_defs[char]
-            meaning = cap_meaning(fallback_meaning)
+            meaning = fallback_meaning
             traditional = traditional or fallback_traditional
-        meaning = CHAR_MEANING_OVERRIDES.get(char, meaning)
 
+        if char in previous:
+            old = previous[char]
+            meaning = old.get("meaning", meaning)
+            traditional = old.get("traditional", traditional or char)
+            pinyin = old.get("pinyin", pinyin)
+            entry_id = old["id"]
+            previous_reused += 1
+        else:
+            entry_id = allocator.for_entry(char, pinyin, False)
+
+        meaning = sanitize_meaning(meaning)
+        meaning = CHAR_MEANING_OVERRIDES.get(char, meaning)
         entry = {
-            "id": allocator.for_entry(char, pinyin, False),
+            "id": entry_id,
             "simplified": char,
             "traditional": traditional or char,
             "pinyin": pinyin,
-            "meaning": meaning,
+            "meaning": cap_meaning(meaning),
             "hsk": level,
         }
         char_entries.append(entry)
@@ -435,17 +526,29 @@ def main() -> int:
             continue
 
         pinyin = " ".join(syllables)
-        meaning = WORD_MEANING_OVERRIDES.get(
-            word, strip_leading_note(row["definitions"].strip())
-        )
+        meaning = strip_leading_note(row["definitions"].strip())
+        traditional = row["traditional"].strip() or word
+
+        if word in previous:
+            old = previous[word]
+            meaning = old.get("meaning", meaning)
+            traditional = old.get("traditional", traditional)
+            pinyin = old.get("pinyin", pinyin)
+            entry_id = old["id"]
+            previous_reused += 1
+        else:
+            entry_id = allocator.for_entry(word, pinyin, True)
+
+        meaning = sanitize_meaning(meaning)
+        meaning = WORD_MEANING_OVERRIDES.get(word, meaning)
         meaning = cap_meaning(meaning)
         if syllables[-1] == "r5":
             meaning = with_erhua_note(meaning)
 
         entry = {
-            "id": allocator.for_entry(word, pinyin, True),
+            "id": entry_id,
             "simplified": word,
-            "traditional": row["traditional"].strip() or word,
+            "traditional": traditional,
             "pinyin": pinyin,
             "meaning": meaning,
             "hsk": level,
@@ -467,10 +570,11 @@ def main() -> int:
 
     first = levels[0]
     last = levels[-1]
+    last_label = "9" if last == 7 else level_name(last)
     combined_name = (
         f"Level {level_name(first)}"
         if first == last
-        else f"Levels {level_name(first)}–{level_name(last)}"
+        else f"Levels {level_name(first)}–{last_label}"
     )
 
     groups = []
@@ -499,7 +603,7 @@ def main() -> int:
     groups.append(
         {
             "id": "hsk30-all-words",
-            "name": f"HSK 3.0 · Words {level_name(first)}–{level_name(last)}",
+            "name": f"HSK 3.0 · Words {level_name(first)}–{last_label}",
             "entries": [entry["id"] for entry in word_entries],
         }
     )
@@ -539,7 +643,10 @@ def main() -> int:
         )
     print(f"words: {len(word_entries)}")
     print(f"entries: {len(entries)}, groups: {len(groups)}")
-    print(f"IDs reused: {allocator.reused}, generated: {allocator.generated}")
+    print(
+        f"previous entries reused: {previous_reused}; "
+        f"IDs from legacy map: {allocator.reused}, generated: {allocator.generated}"
+    )
     print(f"distinct meanings: {len(set(meanings))}")
     print(f"longest meaning: {max(len(meaning) for meaning in meanings)} chars")
     print(f"missing glosses: {sum(1 for meaning in meanings if meaning == '—')}")

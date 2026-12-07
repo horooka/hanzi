@@ -2,7 +2,7 @@
 
 ## Vocabulary deck
 
-`data/vocab.json` is the HSK 3.0 (2025 syllabus) deck for levels 1–5. It is
+`data/vocab.json` is the HSK 3.0 (2025 syllabus) deck for levels 1–9. It is
 generated from the 2025 vocabulary list, the recognition-character list, and
 CC-CEDICT:
 
@@ -14,7 +14,7 @@ python tools/build_hsk30_chars.py \
 python tools/build_hsk30_vocab.py \
   --words-csv /tmp/hsk30-2025.csv \
   --cedict /tmp/cedict.txt \
-  --levels 1-5
+  --levels 1-7
 ```
 
 Download the sources with:
@@ -29,9 +29,9 @@ curl -L -o /tmp/cedict.txt.gz \
 gzip -dc /tmp/cedict.txt.gz > /tmp/cedict.txt
 ```
 
-- 1,527 recognition characters (levels 1–5)
-- 2,770 multi-character words (levels 1–5, first occurrence per word)
-- 4,297 entries in 12 groups: characters/words per level plus two combined groups
+- 3,088 recognition characters (levels 1–9)
+- 9,395 multi-character words (levels 1–9, first occurrence per word)
+- 12,483 entries in 16 groups: characters/words per level plus two combined groups
 - Single-character words are already covered by the character groups, so they
   are not duplicated in the word groups
 - Character readings are generated into `tools/hsk30-2025-chars.txt`; the
@@ -40,15 +40,18 @@ gzip -dc /tmp/cedict.txt.gz > /tmp/cedict.txt
 - `tools/legacy-ids.json` maps simplified forms to the entry IDs from the
   previous deck. It is used only to keep existing mastery when words move
   between levels; do not regenerate it after the migration
+- Existing entries are reused from `data/vocab.json` by simplified form, so
+  adding a level keeps their IDs, pinyin and glosses. Pass a missing
+  `--previous` path to regenerate every entry from the sources
 
 English glosses come from CC-CEDICT (`data/LICENSE-CC-CEDICT`) and the cleaned
 2025 vocabulary list (`data/LICENSE-HSK-2025`). Custom groups and mastery live
 in SQLite, not in `data/vocab.json`, so regenerating the deck never touches
 them; IDs are reused by simplified form.
 
-Levels 6 and 7–9 are the next planned phases. The character table already
-contains all 3,088 recognition characters; their readings for 6–9 still need a
-review pass, and the word/level selection and groups need extending.
+The 2025 advanced band (7–9) is stored internally as level 7, so the build
+command uses `--levels 1-7`; group and combined-group labels still display
+“7–9” and “Levels 1–9”. The table contains all 3,088 recognition characters.
 
 There is no audio or TTS pipeline in the repository; the deck is text-only.
 

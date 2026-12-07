@@ -527,7 +527,12 @@ impl Db {
         Ok(())
     }
 
-    pub fn search_entries(&self, query: &str, limit: usize) -> Result<Vec<VocabEntry>> {
+    pub fn search_entries(
+        &self,
+        query: &str,
+        limit: usize,
+        within_group: Option<&str>,
+    ) -> Result<Vec<VocabEntry>> {
         let raw = query.trim().to_lowercase();
         if raw.is_empty() {
             return Ok(Vec::new());
@@ -553,6 +558,12 @@ impl Db {
                        lower(replace(replace(replace(replace(replace(replace(pinyin,
                            '1',''),'2',''),'3',''),'4',''),'5',''), ' ', '')) AS pinyin_compact
                 FROM vocab
+                WHERE ?6 IS NULL
+                   OR id IN (
+                       SELECT vocab_id FROM group_entries WHERE group_id = ?6
+                       UNION ALL
+                       SELECT vocab_id FROM custom_group_entries WHERE group_id = ?6
+                   )
             )
             SELECT id, simplified, traditional, pinyin, meaning, hsk
             FROM searchable
@@ -587,7 +598,8 @@ impl Db {
                 compact,
                 limit as i64,
                 allow_meaning as i64,
-                compact_match as i64
+                compact_match as i64,
+                within_group,
             ],
             |row| {
                 Ok(VocabEntry {
@@ -689,19 +701,37 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, vocab_id);
 
-        let ai = db.search_entries("ai", 20).expect("pinyin search");
+        let ai = db.search_entries("ai", 20, None).expect("pinyin search");
         assert!(ai.iter().any(|entry| entry.simplified == "爱"));
         assert!(!ai.iter().any(|entry| entry.simplified == "买"));
         assert!(db
-            .search_entries("爱", 20)
+            .search_entries("爱", 20, None)
             .expect("character search")
             .iter()
             .any(|entry| entry.simplified == "爱"));
         assert!(db
-            .search_entries("love", 20)
+            .search_entries("love", 20, None)
             .expect("meaning search")
             .iter()
             .any(|entry| entry.meaning.contains("love")));
+
+        let scoped = db
+            .search_entries("love", 20, Some(&group_id))
+            .expect("custom group search");
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].id, vocab_id);
+
+        let level1_ids: HashSet<String> = db
+            .group_entries("hsk30-level-1")
+            .expect("level 1 entries")
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        let scoped = db
+            .search_entries("ai", 20, Some("hsk30-level-1"))
+            .expect("built-in group search");
+        assert!(!scoped.is_empty());
+        assert!(scoped.iter().all(|entry| level1_ids.contains(&entry.id)));
 
         let summary = db
             .groups()

@@ -1580,7 +1580,7 @@
 匆 cong1 6
 醋 cu4 6
 脆 cui4 6
-寸 cun5 6 # alternatives: cun4(1)
+寸 cun4 6
 挫 cuo4 6
 搭 da1 6
 呆 dai1 6
@@ -1673,7 +1673,7 @@
 寂 ji4 6
 夹 jia1 6
 嫁 jia4 6
-稼 jia5 6
+稼 jia4 6
 尖 jian1 6
 肩 jian1 6
 监 jian1 6
@@ -1697,7 +1697,7 @@
 纠 jiu1 6
 舅 jiu4 6 # alternatives: jiu5(1)
 菊 ju2 6
-矩 ju5 6
+矩 ju3 6
 俱 ju4 6
 惧 ju4 6
 菌 jun1 6
@@ -1784,7 +1784,7 @@
 腔 qiang1 6
 瞧 qiao2 6
 倾 qing1 6
-屈 qu5 6
+屈 qu1 6
 渠 qu2 6
 娶 qu3 6
 圈 quan1 6
@@ -1952,7 +1952,7 @@
 凹 ao1 7-9
 奥 ao4 7-9
 扒 ba1 7-9
-叭 ba5 7-9
+叭 ba1 7-9
 芭 ba1 7-9
 疤 ba1 7-9
 靶 ba3 7-9
@@ -2014,7 +2014,7 @@
 舶 bo2 7-9
 搏 bo2 7-9
 簸 bo3 7-9
-卜 bo5 7-9 # alternatives: bu3(1)
+卜 bu3 7-9
 哺 bu3 7-9
 怖 bu4 7-9
 睬 cai3 7-9
@@ -2062,7 +2062,7 @@
 仇 chou2 7-9
 绸 chou2 7-9
 畴 chou2 7-9
-酬 chou5 7-9 # alternatives: chou2(1)
+酬 chou2 7-9
 稠 chou2 7-9
 瞅 chou3 7-9
 锄 chu2 7-9
@@ -2102,15 +2102,15 @@
 翠 cui4 7-9
 搓 cuo1 7-9
 磋 cuo1 7-9
-瘩 da5 7-9
+瘩 da2 7-9
 歹 dai3 7-9
 逮 dai3 7-9 # alternatives: dai4(1)
 怠 dai4 7-9
-丹 dan5 7-9
+丹 dan1 7-9
 惮 dan4 7-9
 党 dang3 7-9
 荡 dang4 7-9 # alternatives: dang5(1)
-叨 dao5 7-9
+叨 dao1 7-9
 捣 dao3 7-9
 祷 dao3 7-9
 盗 dao4 7-9
@@ -2197,12 +2197,12 @@
 敷 fu1 7-9
 伏 fu2 7-9
 俘 fu2 7-9
-袱 fu5 7-9
+袱 fu2 7-9
 辐 fu2 7-9
 抚 fu3 7-9
 斧 fu3 7-9
 俯 fu3 7-9
-咐 fu5 7-9
+咐 fu4 7-9
 赴 fu4 7-9
 腹 fu4 7-9
 缚 fu4 7-9
@@ -2230,8 +2230,8 @@
 勾 gou1 7-9
 钩 gou1 7-9
 苟 gou3 7-9
-咕 gu5 7-9
-菇 gu5 7-9
+咕 gu1 7-9
+菇 gu1 7-9
 辜 gu1 7-9
 谷 gu3 7-9
 雇 gu4 7-9
@@ -2268,7 +2268,7 @@
 喉 hou2 7-9
 吼 hou3 7-9
 狐 hu2 7-9
-唬 hu5 7-9
+唬 hu3 7-9
 哗 hua2 7-9
 猾 hua2 7-9
 徊 huai2 7-9
@@ -2427,7 +2427,7 @@
 蕾 lei3 7-9
 棱 leng2 7-9
 愣 leng4 7-9
-狸 li5 7-9
+狸 li2 7-9
 黎 li2 7-9
 鲤 li3 7-9
 吏 li4 7-9
@@ -2460,7 +2460,7 @@
 胧 long2 7-9
 聋 long2 7-9
 隆 long2 7-9
-窿 long5 7-9
+窿 long2 7-9
 拢 long3 7-9
 垄 long3 7-9
 搂 lou3 7-9
@@ -2587,7 +2587,7 @@
 蓬 peng2 7-9
 鹏 peng2 7-9
 澎 peng2 7-9
-篷 peng5 7-9
+篷 peng2 7-9
 膨 peng2 7-9
 劈 pi1 7-9
 屁 pi4 7-9
@@ -2685,7 +2685,7 @@
 煽 shan1 7-9
 膳 shan4 7-9
 赡 shan4 7-9
-裳 shang5 7-9
+裳 chang2 7-9
 捎 shao1 7-9
 梢 shao1 7-9
 哨 shao4 7-9
@@ -2741,9 +2741,9 @@
 髓 sui3 7-9
 隧 sui4 7-9
 邃 sui4 7-9
-唆 suo5 7-9
+唆 suo1 7-9
 梭 suo1 7-9
-嗦 suo5 7-9
+嗦 suo1 7-9
 琐 suo3 7-9
 塌 ta1 7-9
 拓 tuo4 7-9
@@ -2771,7 +2771,7 @@
 腾 teng2 7-9 # alternatives: teng5(1)
 藤 teng2 7-9
 剔 ti1 7-9 # alternatives: ti5(1)
-屉 ti5 7-9
+屉 ti4 7-9
 剃 ti4 7-9
 涕 ti4 7-9
 惕 ti4 7-9
@@ -2786,7 +2786,7 @@
 捅 tong3 7-9
 凸 tu1 7-9
 秃 tu1 7-9
-涂 tu5 7-9 # alternatives: tu2(1)
+涂 tu2 7-9
 屠 tu2 7-9
 颓 tui2 7-9
 豚 tun2 7-9
@@ -2804,7 +2804,7 @@
 婉 wan3 7-9
 腕 wan4 7-9
 汪 wang1 7-9
-枉 wang5 7-9
+枉 wang3 7-9
 妄 wang4 7-9
 旺 wang4 7-9
 帷 wei2 7-9
@@ -2897,7 +2897,7 @@
 恤 xu4 7-9
 酗 xu4 7-9
 絮 xu4 7-9
-婿 xu5 7-9
+婿 xu4 7-9
 喧 xuan1 7-9
 暄 xuan1 7-9
 玄 xuan2 7-9
@@ -2962,7 +2962,7 @@
 荧 ying2 7-9
 盈 ying2 7-9
 莹 ying2 7-9
-蝇 ying5 7-9
+蝇 ying2 7-9
 佣 yong1 7-9
 庸 yong1 7-9
 恿 yong3 7-9
@@ -3038,7 +3038,7 @@
 侦 zhen1 7-9
 斟 zhen1 7-9
 振 zhen4 7-9
-筝 zheng5 7-9
+筝 zheng1 7-9
 蒸 zheng1 7-9
 拯 zheng3 7-9
 郑 zheng4 7-9
@@ -3057,7 +3057,7 @@
 仲 zhong4 7-9
 舟 zhou1 7-9
 轴 zhou4 7-9
-帚 zhou5 7-9
+帚 zhou3 7-9
 宙 zhou4 7-9
 昼 zhou4 7-9
 皱 zhou4 7-9
