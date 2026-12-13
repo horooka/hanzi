@@ -35,14 +35,12 @@ gzip -dc /tmp/cedict.txt.gz > /tmp/cedict.txt
 - Single-character words are already covered by the character groups, so they
   are not duplicated in the word groups
 - Character readings are generated into `tools/hsk30-2025-chars.txt`; the
-  hand-checked 2021 table `tools/hsk30-1-3-chars.txt` supplies the readings
+  hand-checked 2021 table `tools/hsk30-curated-chars.txt` supplies the readings
   for the characters it covers
-- `tools/legacy-ids.json` maps simplified forms to the entry IDs from the
-  previous deck. It is used only to keep existing mastery when words move
-  between levels; do not regenerate it after the migration
 - Existing entries are reused from `data/vocab.json` by simplified form, so
-  adding a level keeps their IDs, pinyin and glosses. Pass a missing
-  `--previous` path to regenerate every entry from the sources
+  editing the deck keeps their IDs, pinyin and glosses. Pass a missing
+  `--previous` path to regenerate every entry from the sources; any new IDs
+  are generated from pinyin
 
 English glosses come from CC-CEDICT (`data/LICENSE-CC-CEDICT`) and the cleaned
 2025 vocabulary list (`data/LICENSE-HSK-2025`). Custom groups and mastery live
@@ -66,3 +64,14 @@ Unicode code point. It writes the attribution note as well.
 `render_icons.sh` regenerates the PNG icon fallbacks from
 `data/icons/hicolor/scalable/apps/io.github.horooka.hanzi.svg` using
 `rsvg-convert`. The PNGs matter on systems without a gdk-pixbuf SVG loader.
+
+## Handwriting search
+
+`data/handwriting/ppocrv6_tiny.onnx` is the PP-OCRv6 tiny recognition model
+used by **Draw** handwriting search, with its `inference.yml` dictionary
+alongside it. The model is Apache-2.0; see `data/LICENSE-PP-OCR`.
+
+Handwriting search uses the `pure-onnx-ocr` crate (tract-based, no native
+runtime) and preprocesses the drawn strokes into a 48 px-high image. The model
+is loaded lazily on the first recognition, so the first result is slower than
+subsequent ones.

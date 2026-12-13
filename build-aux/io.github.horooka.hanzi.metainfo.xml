@@ -19,7 +19,7 @@
     <ul>
       <li>3,088 characters and 9,395 words from HSK 3.0 levels 1–9</li>
       <li>Character and word groups per level, plus combined groups</li>
-      <li>Custom groups: append entries during review and train them like built-in groups</li>
+      <li>Custom groups: add or remove entries during review and train them like built-in groups</li>
       <li>Mastery colors driven by correct quiz picks and clean writings</li>
       <li>Two input modes: translation choices or writing from pinyin and meaning</li>
       <li>Tone-marked pinyin and simplified/traditional forms</li>
@@ -55,16 +55,16 @@
       <caption>Character grid with mastery colors</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/horooka/hanzi/v0.1.0/screenshots/writing.png</image>
-      <caption>Writing practice with stroke hints</caption>
+      <image>https://raw.githubusercontent.com/horooka/hanzi/v0.1.0/screenshots/writing-and-custom-groups.png</image>
+      <caption>Writing practice and custom group</caption>
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/horooka/hanzi/v0.1.0/screenshots/groups.png</image>
       <caption>HSK 3.0 groups and custom groups</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/horooka/hanzi/v0.1.0/screenshots/custom-group.png</image>
-      <caption>Add the current entry to a custom group</caption>
+      <image>https://raw.githubusercontent.com/horooka/hanzi/v0.1.0/screenshots/search-handwriting.png</image>
+      <caption>Handwriting search with candidate characters</caption>
     </screenshot>
   </screenshots>
 

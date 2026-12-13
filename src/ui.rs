@@ -1,15 +1,23 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use adw::prelude::*;
-use gtk::glib;
 use gtk::glib::object::IsA;
+use gtk::{
+    gdk::{Key, ModifierType},
+    glib,
+};
 
 use crate::audio::Audio;
 use crate::db::{Db, GroupSummary, VocabEntry};
+use crate::handwriting::{HandwritingPad, HandwritingRecognizer};
+use crate::strokes::Point;
 use crate::writing::WritingPad;
 use crate::APP_ID;
+
+const GROUP_PAGE_CHUNK: usize = 200;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -43,7 +51,9 @@ struct GroupPageWidgets {
     title: gtk::Label,
     subtitle: gtk::Label,
     flow: gtk::FlowBox,
+    scroll: gtk::ScrolledWindow,
     train_button: gtk::Button,
+    remove_button: gtk::ToggleButton,
     delete_button: gtk::Button,
 }
 
@@ -56,6 +66,7 @@ struct ReviewWidgets {
     pinyin: gtk::Label,
     meaning: gtk::Label,
     audio_button: gtk::Button,
+    copy_button: gtk::Button,
     answer_grid: gtk::Grid,
     answer_buttons: Vec<gtk::Button>,
     answer_labels: Vec<gtk::Label>,
@@ -90,7 +101,15 @@ struct Ui {
     group_title: gtk::Label,
     group_subtitle: gtk::Label,
     group_flow: gtk::FlowBox,
+    group_scroll: gtk::ScrolledWindow,
+    group_entries: RefCell<Vec<VocabEntry>>,
+    group_levels: RefCell<HashMap<String, u8>>,
+    group_next_index: Cell<usize>,
+    group_loading: Cell<bool>,
+    group_buttons: RefCell<HashMap<String, gtk::Button>>,
     group_train_button: gtk::Button,
+    group_remove_button: gtk::ToggleButton,
+    group_remove_mode: Cell<bool>,
     group_delete_button: gtk::Button,
     progress_label: gtk::Label,
     progress: gtk::ProgressBar,
@@ -99,6 +118,7 @@ struct Ui {
     pinyin: gtk::Label,
     meaning: gtk::Label,
     audio_button: gtk::Button,
+    copy_button: gtk::Button,
     answer_grid: gtk::Grid,
     answer_buttons: Vec<gtk::Button>,
     answer_labels: Vec<gtk::Label>,
@@ -110,10 +130,16 @@ struct Ui {
     custom_group_popover: gtk::Popover,
     custom_group_box: gtk::Box,
     search_entry: gtk::SearchEntry,
+    search_draw_button: gtk::Button,
     search_filter_check: gtk::CheckButton,
     search_filter_row: gtk::Box,
     search_results: gtk::Box,
     search_return: RefCell<Option<String>>,
+    handwriting_pad: Rc<HandwritingPad>,
+    handwriting_results: gtk::FlowBox,
+    handwriting_status: gtk::Label,
+    handwriting_return: RefCell<Option<String>>,
+    handwriting_recognizer: RefCell<Option<HandwritingRecognizer>>,
     writing_pad: Rc<WritingPad>,
     hint: gtk::Label,
     summary: adw::StatusPage,
@@ -170,6 +196,10 @@ pub fn build(app: &adw::Application) {
     search_entry.set_max_width_chars(24);
     search_entry.add_css_class("search-entry");
 
+    let search_draw_button = gtk::Button::from_icon_name("document-edit-symbolic");
+    search_draw_button.add_css_class("flat");
+    search_draw_button.set_tooltip_text(Some("Handwriting search"));
+
     let search_filter_check = gtk::CheckButton::with_label("Search within group");
     search_filter_check.set_halign(gtk::Align::Center);
     search_filter_check.add_css_class("search-filter-check");
@@ -200,6 +230,53 @@ pub fn build(app: &adw::Application) {
     search_page.append(&search_filter_row);
     search_page.append(&search_root);
 
+    let handwriting_pad = HandwritingPad::new();
+    let handwriting_results = gtk::FlowBox::new();
+    handwriting_results.set_selection_mode(gtk::SelectionMode::None);
+    handwriting_results.set_max_children_per_line(8);
+    handwriting_results.set_row_spacing(6);
+    handwriting_results.set_column_spacing(6);
+    handwriting_results.set_halign(gtk::Align::Center);
+    handwriting_results.set_valign(gtk::Align::Center);
+    handwriting_results.add_css_class("handwriting-results");
+    // Reserve the full candidate row (eight 52px buttons plus gaps) so the
+    // page width, hint wrapping, and pad position stay fixed when the first
+    // recognition result arrives.
+    handwriting_results.set_size_request(500, 64);
+
+    let handwriting_status = gtk::Label::new(Some("Draw one character."));
+    handwriting_status.add_css_class("dim-label");
+    handwriting_status.set_halign(gtk::Align::Center);
+
+    let handwriting_title = gtk::Label::new(Some("Handwriting search"));
+    handwriting_title.add_css_class("title-2");
+    let handwriting_hint = gtk::Label::new(Some(
+        "Draw one character. Tap a candidate to search for it.",
+    ));
+    handwriting_hint.add_css_class("dim-label");
+    handwriting_hint.set_justify(gtk::Justification::Center);
+    handwriting_hint.set_wrap(true);
+    handwriting_hint.set_max_width_chars(42);
+
+    let handwriting_page = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    handwriting_page.add_css_class("handwriting-page");
+    handwriting_page.set_halign(gtk::Align::Center);
+    handwriting_page.set_valign(gtk::Align::Center);
+    handwriting_page.set_margin_top(18);
+    handwriting_page.set_margin_bottom(18);
+    handwriting_page.set_margin_start(18);
+    handwriting_page.set_margin_end(18);
+    handwriting_page.append(&handwriting_title);
+    handwriting_page.append(&handwriting_hint);
+    handwriting_page.append(handwriting_pad.root());
+    handwriting_page.append(&handwriting_status);
+    handwriting_page.append(&handwriting_results);
+
+    let handwriting_root = gtk::ScrolledWindow::new();
+    handwriting_root.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    handwriting_root.set_vexpand(true);
+    handwriting_root.set_child(Some(&handwriting_page));
+
     let audio_check = gtk::CheckButton::with_label("Audio prompt");
     audio_check.set_margin_start(6);
     audio_check.set_tooltip_text(Some(
@@ -210,6 +287,7 @@ pub fn build(app: &adw::Application) {
     controls.set_halign(gtk::Align::Center);
     controls.append(&mode_switch);
     controls.append(&search_entry);
+    controls.append(&search_draw_button);
     // Hidden while audio is disabled; the playback code stays in place.
     if crate::audio::ENABLED {
         controls.append(&audio_check);
@@ -323,7 +401,9 @@ pub fn build(app: &adw::Application) {
         title: group_title,
         subtitle: group_subtitle,
         flow: group_flow,
+        scroll: group_scroll,
         train_button: group_train_button,
+        remove_button: group_remove_button,
         delete_button: group_delete_button,
     } = build_group_page();
 
@@ -336,6 +416,7 @@ pub fn build(app: &adw::Application) {
         pinyin,
         meaning,
         audio_button,
+        copy_button,
         answer_grid,
         answer_buttons,
         answer_labels,
@@ -357,6 +438,7 @@ pub fn build(app: &adw::Application) {
     stack.add_named(&review_root, Some("review"));
     stack.add_named(&summary, Some("summary"));
     stack.add_named(&search_page, Some("search"));
+    stack.add_named(&handwriting_root, Some("search-draw"));
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
@@ -407,7 +489,15 @@ pub fn build(app: &adw::Application) {
         group_title,
         group_subtitle,
         group_flow,
+        group_scroll,
+        group_entries: RefCell::new(Vec::new()),
+        group_levels: RefCell::new(HashMap::new()),
+        group_next_index: Cell::new(0),
+        group_loading: Cell::new(false),
+        group_buttons: RefCell::new(HashMap::new()),
         group_train_button: group_train_button.clone(),
+        group_remove_button: group_remove_button.clone(),
+        group_remove_mode: Cell::new(false),
         group_delete_button: group_delete_button.clone(),
         progress_label,
         progress,
@@ -416,6 +506,7 @@ pub fn build(app: &adw::Application) {
         pinyin,
         meaning,
         audio_button: audio_button.clone(),
+        copy_button: copy_button.clone(),
         answer_grid,
         answer_buttons,
         answer_labels,
@@ -427,10 +518,16 @@ pub fn build(app: &adw::Application) {
         custom_group_popover,
         custom_group_box,
         search_entry: search_entry.clone(),
+        search_draw_button: search_draw_button.clone(),
         search_filter_check: search_filter_check.clone(),
         search_filter_row: search_filter_row.clone(),
         search_results,
         search_return: RefCell::new(None),
+        handwriting_pad: handwriting_pad.clone(),
+        handwriting_results,
+        handwriting_status,
+        handwriting_return: RefCell::new(None),
+        handwriting_recognizer: RefCell::new(None),
         writing_pad,
         hint,
         summary,
@@ -454,11 +551,47 @@ pub fn build(app: &adw::Application) {
     }
     {
         let ui = Rc::clone(&ui);
+        group_remove_button.connect_toggled(move |button| {
+            let active = button.is_active();
+            if active == ui.group_remove_mode.get() {
+                return;
+            }
+            ui.group_remove_mode.set(active);
+            button.set_label(if active { "Done" } else { "Remove entries" });
+            button.set_tooltip_text(Some(if active {
+                "Finish removing entries"
+            } else {
+                "Choose entries to remove from this custom group"
+            }));
+            ui.render_group_page();
+        });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.group_scroll
+            .vadjustment()
+            .connect_value_changed(move |adj| {
+                if let Some(ui) = weak.upgrade() {
+                    if adj.page_size() > 0.0 && adj.upper() > adj.page_size() + 1.0 {
+                        let remaining = adj.upper() - adj.page_size() - adj.value();
+                        if remaining <= 240.0 {
+                            ui.load_more_group_entries();
+                        }
+                    }
+                }
+            });
+    }
+    {
+        let ui = Rc::clone(&ui);
         group_delete_button.connect_clicked(move |_| ui.delete_current_group());
     }
     {
         let ui = Rc::clone(&ui);
         audio_button.connect_clicked(move |_| ui.play_current());
+    }
+    {
+        let ui = Rc::clone(&ui);
+        copy_button.connect_clicked(move |_| ui.copy_current());
     }
     {
         let ui = Rc::clone(&ui);
@@ -527,6 +660,22 @@ pub fn build(app: &adw::Application) {
         });
     }
     {
+        let weak = Rc::downgrade(&ui);
+        ui.search_draw_button.connect_clicked(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.open_handwriting();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.handwriting_pad.set_on_change(Rc::new(move |strokes| {
+            if let Some(ui) = weak.upgrade() {
+                ui.recognize_handwriting(strokes);
+            }
+        }));
+    }
+    {
         let window = window.clone();
         about_button.connect_clicked(move |_| show_about(&window));
     }
@@ -535,7 +684,8 @@ pub fn build(app: &adw::Application) {
     key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
     {
         let ui = Rc::clone(&ui);
-        key_controller.connect_key_pressed(move |_, keyval, _, _| ui.key_pressed(keyval));
+        key_controller
+            .connect_key_pressed(move |_, keyval, _, state| ui.key_pressed(keyval, state));
     }
     window.add_controller(key_controller);
 
@@ -547,15 +697,21 @@ impl Ui {
     /// Route a key press by screen first, then by review phase.  Keeping the
     /// two levels separate makes it easy to add shortcuts for other screens
     /// without leaving the review-specific state machine.
-    fn key_pressed(self: &Rc<Self>, keyval: gtk::gdk::Key) -> glib::Propagation {
+    fn key_pressed(
+        self: &Rc<Self>,
+        keyval: gtk::gdk::Key,
+        state: ModifierType,
+    ) -> glib::Propagation {
+        if keyval == Key::Escape {
+            self.go_back();
+        }
         let Some(character) = keyval.to_unicode() else {
             return glib::Propagation::Proceed;
         };
 
         match self.stack.visible_child_name().as_deref() {
             Some("review") => self.review_key_pressed(character),
-            // Groups, group cards, search and summary currently keep their own
-            // focused widgets. Add page-specific shortcuts here when needed.
+            Some("search-draw") => self.handwriting_key_pressed(character, state),
             _ => glib::Propagation::Proceed,
         }
     }
@@ -581,6 +737,11 @@ impl Ui {
             return self.revealed_key_pressed(character);
         }
 
+        if character == ' ' {
+            self.session.borrow_mut().skipped += 1;
+            self.advance();
+            return glib::Propagation::Stop;
+        }
         match self.mode.get() {
             Mode::Quiz => self.quiz_key_pressed(character),
             Mode::Write => self.write_key_pressed(character),
@@ -600,12 +761,6 @@ impl Ui {
     }
 
     fn quiz_key_pressed(self: &Rc<Self>, character: char) -> glib::Propagation {
-        if character == ' ' {
-            self.session.borrow_mut().skipped += 1;
-            self.advance();
-            return glib::Propagation::Stop;
-        }
-
         let index = match character {
             '1' => 0,
             '2' => 1,
@@ -614,6 +769,17 @@ impl Ui {
             _ => return glib::Propagation::Proceed,
         };
         self.answer(index);
+        glib::Propagation::Stop
+    }
+
+    fn handwriting_key_pressed(
+        self: &Rc<Self>,
+        character: char,
+        state: ModifierType,
+    ) -> glib::Propagation {
+        if state.contains(ModifierType::CONTROL_MASK) && character.eq_ignore_ascii_case(&'z') {
+            self.handwriting_pad.undo();
+        }
         glib::Propagation::Stop
     }
 
@@ -679,19 +845,23 @@ impl Ui {
     fn open_group(self: &Rc<Self>, group: GroupSummary) {
         self.mode_switch.set_visible(false);
         self.search_entry.set_visible(true);
-        self.current_group.replace(Some(group.clone()));
-        self.group_title.set_text(&group.name);
-        let group_mastery = self.db.group_mastery(&group.id).unwrap_or(0);
-        let mut subtitle = format!("{} symbols · shuffled training", group.count);
-        if group_mastery > 0 {
-            subtitle.push_str(&format!(" · mastery {group_mastery}/5"));
-        }
-        self.group_subtitle.set_text(&subtitle);
-        self.group_delete_button.set_visible(group.custom);
+        self.search_draw_button.set_visible(true);
+        self.current_group.replace(Some(group));
+        self.group_remove_mode.set(false);
+        self.group_remove_button.set_active(false);
+        self.group_remove_button.set_label("Remove entries");
+        self.group_remove_button
+            .set_tooltip_text(Some("Choose entries to remove from this custom group"));
+        self.stack.set_visible_child_name("group");
+        self.back_button.set_visible(true);
+        self.render_group_page();
+        self.group_scroll.vadjustment().set_value(0.0);
+    }
 
-        while let Some(child) = self.group_flow.first_child() {
-            self.group_flow.remove(&child);
-        }
+    fn render_group_page(self: &Rc<Self>) {
+        let Some(group) = self.current_group.borrow().clone() else {
+            return;
+        };
 
         let entries = match self.db.group_entries(&group.id) {
             Ok(entries) => entries,
@@ -701,30 +871,165 @@ impl Ui {
             },
         };
         let levels = self.db.mastery_levels(&group.id).unwrap_or_default();
+        let entry_count = entries.len();
+        self.group_entries.replace(entries);
+        self.group_levels.replace(levels);
+        self.group_next_index.set(0);
+        self.group_loading.set(false);
+        self.group_buttons.borrow_mut().clear();
 
-        self.group_train_button.set_sensitive(!entries.is_empty());
-        for entry in entries {
+        let remove_available = group.custom && entry_count > 0;
+        if !remove_available {
+            self.group_remove_mode.set(false);
+            self.group_remove_button.set_active(false);
+            self.group_remove_button.set_label("Remove entries");
+        }
+        let remove_mode = self.group_remove_mode.get();
+        self.group_remove_button.set_visible(remove_available);
+        self.group_delete_button.set_visible(group.custom);
+
+        self.group_title.set_text(&group.name);
+        let group_mastery = self.db.group_mastery(&group.id).unwrap_or(0);
+        let mut subtitle = format!("{} symbols · shuffled training", group.count);
+        if remove_mode {
+            subtitle.push_str(" · tap a symbol to remove it");
+        } else if group_mastery > 0 {
+            subtitle.push_str(&format!(" · mastery {group_mastery}/5"));
+        }
+        self.group_subtitle.set_text(&subtitle);
+
+        while let Some(child) = self.group_flow.first_child() {
+            self.group_flow.remove(&child);
+        }
+        if remove_mode {
+            self.group_flow.add_css_class("remove-mode");
+        } else {
+            self.group_flow.remove_css_class("remove-mode");
+        }
+
+        self.group_train_button.set_sensitive(entry_count > 0);
+        self.append_group_chunk();
+        self.schedule_group_page_fill();
+    }
+
+    fn append_group_chunk(self: &Rc<Self>) {
+        let total = self.group_entries.borrow().len();
+        let start = self.group_next_index.get();
+        if start >= total {
+            return;
+        }
+        let end = (start + GROUP_PAGE_CHUNK).min(total);
+        self.group_next_index.set(end);
+        let chunk: Vec<VocabEntry> = self.group_entries.borrow()[start..end].to_vec();
+        let remove_mode = self.group_remove_mode.get();
+        let levels = self.group_levels.borrow();
+        let mut buttons = self.group_buttons.borrow_mut();
+        for entry in chunk {
             let button = gtk::Button::with_label(&entry.simplified);
             button.add_css_class("symbol-button");
             let level = levels.get(&entry.id).copied().unwrap_or(0);
             apply_mastery(&button, level);
-            let mut tooltip = if entry.is_word() {
-                format!("{} — {}", entry.display_pinyin(), entry.meaning)
+            let tooltip = if remove_mode {
+                format!("Remove {} from this group", entry.simplified)
             } else {
-                format!("{} — {}", entry.display_pinyin(), entry.meaning)
+                let mut tooltip = if entry.is_word() {
+                    format!("{} — {} (word)", entry.display_pinyin(), entry.meaning)
+                } else {
+                    format!("{} — {} (char)", entry.display_pinyin(), entry.meaning)
+                };
+                if level > 0 {
+                    tooltip.push_str(&format!(" · mastery {level}/5"));
+                }
+                tooltip
             };
-            if level > 0 {
-                tooltip.push_str(&format!(" · mastery {level}/5"));
-            }
             button.set_tooltip_text(Some(&tooltip));
             let ui = Rc::clone(self);
             let picked = entry.clone();
-            button.connect_clicked(move |_| ui.start_single(picked.clone()));
+            button.connect_clicked(move |_| {
+                if ui.group_remove_mode.get() {
+                    ui.remove_entry_from_current_group(&picked);
+                } else {
+                    ui.start_single(picked.clone());
+                }
+            });
+            buttons.insert(entry.id.clone(), button.clone());
             self.group_flow.insert(&button, -1);
         }
+    }
 
-        self.stack.set_visible_child_name("group");
-        self.back_button.set_visible(true);
+    fn load_more_group_entries(self: &Rc<Self>) {
+        if self.stack.visible_child_name().as_deref() != Some("group") {
+            return;
+        }
+        if self.current_group.borrow().is_none() {
+            return;
+        }
+        if self.group_loading.replace(true) {
+            return;
+        }
+        self.append_group_chunk();
+        self.group_loading.set(false);
+        self.schedule_group_page_fill();
+    }
+
+    fn schedule_group_page_fill(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if ui.stack.visible_child_name().as_deref() != Some("group") {
+                return;
+            }
+            let has_more = {
+                let total = ui.group_entries.borrow().len();
+                ui.group_next_index.get() < total
+            };
+            if !has_more {
+                return;
+            }
+            let adj = ui.group_scroll.vadjustment();
+            if adj.page_size() > 0.0 && adj.upper() <= adj.page_size() + 1.0 {
+                ui.load_more_group_entries();
+            }
+        });
+    }
+
+    fn reload_current_group(self: &Rc<Self>) {
+        let Some(group_id) = self
+            .current_group
+            .borrow()
+            .as_ref()
+            .map(|group| group.id.clone())
+        else {
+            return;
+        };
+        match self.db.groups() {
+            Ok(groups) => {
+                if let Some(group) = groups.into_iter().find(|group| group.id == group_id) {
+                    self.current_group.replace(Some(group));
+                    self.render_group_page();
+                } else {
+                    self.current_group.replace(None);
+                    self.show_groups();
+                }
+            },
+            Err(error) => eprintln!("hanzi: could not reload group: {error:#}"),
+        }
+    }
+
+    fn remove_entry_from_current_group(self: &Rc<Self>, entry: &VocabEntry) {
+        let Some(group) = self.current_group.borrow().clone() else {
+            return;
+        };
+        if !group.custom {
+            return;
+        }
+        match self.db.remove_from_custom_group(&group.id, &entry.id) {
+            Ok(true) => self.reload_current_group(),
+            Ok(false) => {},
+            Err(error) => eprintln!("hanzi: could not remove entry: {error:#}"),
+        }
     }
 
     fn train_current_group(&self) {
@@ -773,6 +1078,7 @@ impl Ui {
     fn show_current(&self) {
         self.mode_switch.set_visible(true);
         self.search_entry.set_visible(false);
+        self.search_draw_button.set_visible(false);
         let payload = {
             let session = self.session.borrow();
             session
@@ -793,6 +1099,12 @@ impl Ui {
         self.pinyin.set_text(&entry.display_pinyin());
         self.meaning.set_text(&entry.meaning);
         self.audio_button.set_visible(has_audio);
+        self.copy_button.set_visible(false);
+        self.copy_button.set_tooltip_text(Some(if entry.is_word() {
+            "Copy word"
+        } else {
+            "Copy character"
+        }));
         self.audio_prompt_panel.set_visible(false);
         self.reset_answer_state();
         self.session.borrow_mut().revealed = false;
@@ -812,12 +1124,14 @@ impl Ui {
                     self.pinyin.set_visible(false);
                     self.meaning.set_visible(false);
                     self.audio_button.set_visible(false);
+                    self.copy_button.set_visible(false);
                     self.audio_prompt_panel.set_visible(true);
                     self.hint
                         .set_text("Audio prompt · 1–4 choose · P replay · Q/W mode");
                     self.play_current();
                 } else {
                     self.glyph.set_visible(true);
+                    self.copy_button.set_visible(true);
                     self.traditional.set_visible(false);
                     if let Some(traditional) = entry.display_traditional() {
                         self.traditional
@@ -849,6 +1163,7 @@ impl Ui {
                     self.pinyin.set_visible(false);
                     self.meaning.set_visible(false);
                     self.audio_button.set_visible(false);
+                    self.copy_button.set_visible(false);
                     self.audio_prompt_panel.set_visible(true);
                     self.hint.set_text(
                         "Audio prompt · write what you hear · H hint · P replay · Q/W mode",
@@ -856,6 +1171,7 @@ impl Ui {
                     self.play_current();
                 } else {
                     self.glyph.set_visible(false);
+                    self.copy_button.set_visible(false);
                     self.traditional.set_visible(false);
                     self.pinyin.set_visible(true);
                     self.meaning.set_visible(true);
@@ -914,6 +1230,7 @@ impl Ui {
         self.glyph.set_visible(true);
         self.pinyin.set_visible(true);
         self.meaning.set_visible(true);
+        self.copy_button.set_visible(true);
 
         let entry = {
             let session = self.session.borrow();
@@ -1020,6 +1337,7 @@ impl Ui {
 
             self.audio_prompt_panel.set_visible(false);
             self.glyph.set_visible(true);
+            self.copy_button.set_visible(true);
             self.pinyin.set_visible(true);
             self.meaning.set_visible(true);
             self.answer_feedback.set_text(" ");
@@ -1116,6 +1434,7 @@ impl Ui {
         self.mode_switch.set_visible(false);
         self.back_button.set_visible(true);
         self.search_entry.set_visible(true);
+        self.search_draw_button.set_visible(true);
     }
 
     fn go_back(self: &Rc<Self>) {
@@ -1132,6 +1451,9 @@ impl Ui {
             "group" => {
                 self.show_groups();
             },
+            "search-draw" => {
+                self.close_handwriting();
+            },
             "review" | "summary" => {
                 let has_group = self.current_group.borrow().is_some();
                 if has_group {
@@ -1147,6 +1469,7 @@ impl Ui {
     fn show_groups(self: &Rc<Self>) {
         self.mode_switch.set_visible(false);
         self.search_entry.set_visible(true);
+        self.search_draw_button.set_visible(true);
         self.stack.set_visible_child_name("groups");
         self.back_button.set_visible(false);
         self.current_group.replace(None);
@@ -1154,12 +1477,27 @@ impl Ui {
     }
 
     fn back_to_group(self: &Rc<Self>) {
-        let group = self.current_group.borrow().clone();
-        if let Some(group) = group {
-            self.open_group(group);
-        } else {
+        let Some(group) = self.current_group.borrow().clone() else {
             self.show_groups();
+            return;
+        };
+        if self.group_remove_mode.get() {
+            self.group_remove_mode.set(false);
+            self.group_remove_button.set_active(false);
+            self.group_remove_button.set_label("Remove entries");
+            self.render_group_page();
         }
+        self.mode_switch.set_visible(false);
+        self.search_entry.set_visible(true);
+        self.search_draw_button.set_visible(true);
+        self.stack.set_visible_child_name("group");
+        self.back_button.set_visible(true);
+        let group_mastery = self.db.group_mastery(&group.id).unwrap_or(0);
+        let mut subtitle = format!("{} symbols · shuffled training", group.count);
+        if group_mastery > 0 {
+            subtitle.push_str(&format!(" · mastery {group_mastery}/5"));
+        }
+        self.group_subtitle.set_text(&subtitle);
     }
 
     fn rebuild_custom_group_popover(self: &Rc<Self>) {
@@ -1329,6 +1667,9 @@ impl Ui {
     fn refresh_mastery(&self, entry: &VocabEntry) {
         let level = self.db.mastery_level(&entry.id).unwrap_or(0);
         let (quiz, write) = self.db.mastery_counts(&entry.id).unwrap_or((0, 0));
+        self.group_levels
+            .borrow_mut()
+            .insert(entry.id.clone(), level);
         apply_mastery(&self.glyph, level);
         if quiz + write > 0 {
             self.glyph.set_tooltip_text(Some(&format!(
@@ -1336,6 +1677,123 @@ impl Ui {
             )));
         } else {
             self.glyph.set_tooltip_text(None);
+        }
+
+        let group_button = self.group_buttons.borrow().get(&entry.id).cloned();
+        if let Some(button) = group_button {
+            apply_mastery(&button, level);
+            if !self.group_remove_mode.get() {
+                let mut tooltip = if entry.is_word() {
+                    format!("{} — {} (word)", entry.display_pinyin(), entry.meaning)
+                } else {
+                    format!("{} — {} (char)", entry.display_pinyin(), entry.meaning)
+                };
+                if level > 0 {
+                    tooltip.push_str(&format!(" · mastery {level}/5"));
+                }
+                button.set_tooltip_text(Some(&tooltip));
+            }
+        }
+    }
+
+    fn open_handwriting(self: &Rc<Self>) {
+        let current = self
+            .stack
+            .visible_child_name()
+            .map(|name| name.to_string())
+            .unwrap_or_else(|| "groups".to_string());
+        if current != "search-draw" {
+            self.handwriting_return.replace(Some(current));
+        }
+        self.handwriting_pad.clear();
+        self.clear_handwriting_results();
+        self.handwriting_status.set_text("Draw one character.");
+        self.stack.set_visible_child_name("search-draw");
+        self.mode_switch.set_visible(false);
+        self.search_entry.set_visible(false);
+        self.search_draw_button.set_visible(false);
+        self.back_button.set_visible(true);
+    }
+
+    fn close_handwriting(self: &Rc<Self>) {
+        let previous = self
+            .handwriting_return
+            .take()
+            .unwrap_or_else(|| "groups".to_string());
+        self.stack.set_visible_child_name(&previous);
+        self.mode_switch.set_visible(previous == "review");
+        self.back_button.set_visible(previous != "groups");
+        let can_search = matches!(previous.as_str(), "groups" | "group" | "summary" | "search");
+        self.search_entry.set_visible(can_search);
+        self.search_draw_button.set_visible(can_search);
+    }
+
+    fn clear_handwriting_results(&self) {
+        while let Some(child) = self.handwriting_results.first_child() {
+            self.handwriting_results.remove(&child);
+        }
+    }
+
+    fn select_handwriting_candidate(self: &Rc<Self>, character: char) {
+        let query = character.to_string();
+        if self.search_entry.text() == query {
+            self.stack.set_visible_child_name("search");
+            self.mode_switch.set_visible(false);
+            self.back_button.set_visible(true);
+            self.search_entry.set_visible(true);
+            self.search_draw_button.set_visible(true);
+            self.search_changed();
+        } else {
+            self.search_entry
+                .set_text(&(self.search_entry.text().to_string() + &query));
+        }
+        self.search_entry.grab_focus();
+        self.search_entry.set_position(-1);
+    }
+
+    fn recognize_handwriting(self: &Rc<Self>, strokes: Vec<Vec<Point>>) {
+        self.clear_handwriting_results();
+        if strokes.is_empty() {
+            self.handwriting_status.set_text("Draw one character.");
+            return;
+        }
+
+        self.handwriting_status.set_text("Recognizing…");
+        if self.handwriting_recognizer.borrow().is_none() {
+            match HandwritingRecognizer::load() {
+                Ok(recognizer) => {
+                    self.handwriting_recognizer.replace(Some(recognizer));
+                },
+                Err(error) => {
+                    eprintln!("hanzi: could not load handwriting model: {error:#}");
+                    self.handwriting_status
+                        .set_text("Handwriting model unavailable.");
+                    return;
+                },
+            }
+        }
+
+        let candidates = {
+            let recognizer = self.handwriting_recognizer.borrow();
+            recognizer
+                .as_ref()
+                .map(|recognizer| recognizer.recognize(&strokes))
+                .unwrap_or_default()
+        };
+        if candidates.is_empty() {
+            self.handwriting_status.set_text("No candidates yet.");
+            return;
+        }
+
+        self.handwriting_status
+            .set_text("Tap a candidate to search.");
+        for candidate in candidates {
+            let button = gtk::Button::with_label(&candidate.character.to_string());
+            button.add_css_class("handwriting-candidate");
+            button.set_size_request(52, 52);
+            let ui = Rc::clone(self);
+            button.connect_clicked(move |_| ui.select_handwriting_candidate(candidate.character));
+            self.handwriting_results.insert(&button, -1);
         }
     }
 
@@ -1350,6 +1808,7 @@ impl Ui {
             self.back_button.set_visible(previous != "groups");
             let can_search = matches!(previous.as_str(), "groups" | "group" | "summary");
             self.search_entry.set_visible(can_search);
+            self.search_draw_button.set_visible(can_search);
         }
     }
 
@@ -1383,6 +1842,8 @@ impl Ui {
             self.stack.set_visible_child_name("search");
             self.mode_switch.set_visible(false);
             self.back_button.set_visible(true);
+            self.search_entry.set_visible(true);
+            self.search_draw_button.set_visible(true);
         }
 
         let within_group = if self.search_filter_check.is_active() {
@@ -1455,6 +1916,19 @@ impl Ui {
             Audio::play_entry(&self.audio, &entry);
         }
     }
+
+    fn copy_current(&self) {
+        let entry = {
+            let session = self.session.borrow();
+            session.current().cloned()
+        };
+        let Some(entry) = entry else {
+            return;
+        };
+        if let Some(display) = gtk::gdk::Display::default() {
+            display.clipboard().set_text(&entry.simplified);
+        }
+    }
 }
 
 fn build_groups_page() -> GroupsWidgets {
@@ -1522,6 +1996,12 @@ fn build_group_page() -> GroupPageWidgets {
     train_button.add_css_class("pill");
     train_button.set_tooltip_text(Some("Train every entry in this group"));
 
+    let remove_button = gtk::ToggleButton::with_label("Remove entries");
+    remove_button.add_css_class("flat");
+    remove_button.add_css_class("pill");
+    remove_button.set_tooltip_text(Some("Choose entries to remove from this custom group"));
+    remove_button.set_visible(false);
+
     let delete_button = gtk::Button::from_icon_name("user-trash-symbolic");
     delete_button.add_css_class("flat");
     delete_button.add_css_class("circular");
@@ -1532,6 +2012,7 @@ fn build_group_page() -> GroupPageWidgets {
     actions.set_halign(gtk::Align::Center);
     actions.set_margin_top(4);
     actions.append(&train_button);
+    actions.append(&remove_button);
     actions.append(&delete_button);
 
     let flow = gtk::FlowBox::new();
@@ -1562,7 +2043,9 @@ fn build_group_page() -> GroupPageWidgets {
         title,
         subtitle,
         flow,
+        scroll,
         train_button,
+        remove_button,
         delete_button,
     }
 }
@@ -1610,6 +2093,13 @@ fn build_review() -> ReviewWidgets {
     audio_button.add_css_class("circular");
     audio_button.set_halign(gtk::Align::Center);
     audio_button.set_tooltip_text(Some("Play pronunciation (P)"));
+
+    let copy_button = gtk::Button::from_icon_name("edit-copy-symbolic");
+    copy_button.add_css_class("flat");
+    copy_button.add_css_class("circular");
+    copy_button.set_halign(gtk::Align::Center);
+    copy_button.set_tooltip_text(Some("Copy character"));
+    copy_button.set_visible(false);
 
     let custom_group_button = gtk::MenuButton::builder()
         .icon_name("list-add-symbolic")
@@ -1728,6 +2218,7 @@ fn build_review() -> ReviewWidgets {
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     actions.set_halign(gtk::Align::Center);
     actions.append(&audio_button);
+    actions.append(&copy_button);
     actions.append(&custom_group_button);
 
     // The quiz choices and the revealed pinyin/meaning occupy the same box.
@@ -1788,6 +2279,7 @@ fn build_review() -> ReviewWidgets {
         pinyin,
         meaning,
         audio_button,
+        copy_button,
         answer_grid,
         answer_buttons,
         answer_labels,
@@ -1905,7 +2397,8 @@ fn show_about(parent: &adw::ApplicationWindow) {
         .comments(
             "Stroke-order data: Make Me a Hanzi / hanzi-writer-data \
              (Arphic Public License). Definitions adapted from CC-CEDICT and \
-             the HSK 3.0 2025 vocabulary dataset (CC BY-SA 4.0).",
+             the HSK 3.0 2025 vocabulary dataset (CC BY-SA 4.0). Handwriting \
+             search uses PP-OCRv6 tiny (Apache-2.0).",
         )
         .build();
 

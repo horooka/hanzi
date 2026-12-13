@@ -47,6 +47,11 @@
   background-color: alpha(@accent_bg_color, 0.12);
 }
 
+.remove-mode .symbol-button:hover {
+  background-color: @error_bg_color;
+  color: @error_fg_color;
+}
+
 .search-filter-check {
   font-size: 13px;
   color: alpha(@window_fg_color, 0.72);
@@ -376,4 +381,85 @@
 .large .review-stage.writing-stage,
 .xlarge .review-stage.writing-stage {
   min-height: 0;
+}
+
+/* Handwriting search. */
+.handwriting-canvas {
+  min-width: 320px;
+  min-height: 320px;
+  border-radius: 16px;
+  color: @card_fg_color;
+}
+
+.handwriting-candidate {
+  font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Noto Sans SC", sans-serif;
+  font-size: 26px;
+  min-width: 52px;
+  min-height: 52px;
+  padding: 0;
+  border-radius: 12px;
+}
+
+.handwriting-candidate:hover {
+  background-color: alpha(@accent_bg_color, 0.12);
+}
+
+.large .handwriting-canvas {
+  min-width: 380px;
+  min-height: 380px;
+}
+
+.large .handwriting-page .dim-label {
+  font-size: 15px;
+}
+
+.large .handwriting-pad .stroke-card {
+  padding: 14px;
+  border-radius: 24px;
+}
+
+.large .handwriting-pad button {
+  font-size: 16px;
+  min-height: 38px;
+}
+
+.large .handwriting-candidate {
+  font-size: 30px;
+  min-width: 58px;
+  min-height: 58px;
+}
+
+.large .handwriting-results {
+  min-width: 560px;
+  min-height: 72px;
+}
+
+.xlarge .handwriting-canvas {
+  min-width: 480px;
+  min-height: 480px;
+}
+
+.xlarge .handwriting-page .dim-label {
+  font-size: 17px;
+}
+
+.xlarge .handwriting-pad .stroke-card {
+  padding: 18px;
+  border-radius: 28px;
+}
+
+.xlarge .handwriting-pad button {
+  font-size: 18px;
+  min-height: 44px;
+}
+
+.xlarge .handwriting-candidate {
+  font-size: 34px;
+  min-width: 64px;
+  min-height: 64px;
+}
+
+.xlarge .handwriting-results {
+  min-width: 620px;
+  min-height: 80px;
 }

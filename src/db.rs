@@ -482,6 +482,16 @@ impl Db {
         Ok(inserted > 0)
     }
 
+    /// Remove an entry from a user group. Returns false when it is not there
+    /// or when the group is a built-in group.
+    pub fn remove_from_custom_group(&self, group_id: &str, vocab_id: &str) -> Result<bool> {
+        let removed = self.conn.execute(
+            "DELETE FROM custom_group_entries WHERE group_id = ?1 AND vocab_id = ?2",
+            params![group_id, vocab_id],
+        )?;
+        Ok(removed > 0)
+    }
+
     /// Delete a user group and its membership rows. Returns false if missing.
     pub fn delete_custom_group(&self, group_id: &str) -> Result<bool> {
         let tx = self.conn.unchecked_transaction()?;
@@ -752,6 +762,26 @@ mod tests {
         assert_eq!(db.record_quiz_correct(&vocab_id).expect("quiz again"), 1);
         assert_eq!(db.record_write_wrong(&vocab_id).expect("write wrong"), 0);
         assert_eq!(db.mastery_level(&vocab_id).expect("level after"), 0);
+
+        assert!(db
+            .remove_from_custom_group(&group_id, &vocab_id)
+            .expect("remove entry"));
+        assert!(!db
+            .remove_from_custom_group(&group_id, &vocab_id)
+            .expect("remove entry twice"));
+        assert!(db
+            .group_entries(&group_id)
+            .expect("entries after remove")
+            .is_empty());
+        assert_eq!(
+            db.groups()
+                .expect("groups")
+                .into_iter()
+                .find(|group| group.id == group_id)
+                .expect("custom group remains")
+                .count,
+            0
+        );
 
         assert!(db.delete_custom_group(&group_id).expect("delete"));
         assert!(db
