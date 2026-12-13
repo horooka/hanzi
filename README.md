@@ -14,9 +14,7 @@ The deck follows the HSK 3.0 2025 syllabus and covers levels 1–9:
 
 ![Multiple-choice review](screenshots/quiz.png)
 
-![Writing review](screenshots/writing.png)
-
-![Custom group](screenshots/custom-group.png)
+![Writing and custom groups](screenshots/writing-and-custom-groups.png)
 
 ## Requirements
 
@@ -49,6 +47,19 @@ Tests cover pinyin tone marks, tone sandhi, path parsing, and stroke matching:
 cargo test
 ```
 
+## Handwriting search demo
+
+The **Draw** button in the header opens a handwriting-search demo:
+
+1. Draw one character on the pad.
+2. The PP-OCRv6 tiny model returns up to eight candidate characters.
+3. Tap a candidate to run the normal entry search for that character.
+
+The model and its PaddleOCR dictionary are bundled under
+`data/handwriting/` for fully offline inference. The first recognition loads
+and optimises the model (roughly half a second); subsequent strokes are much
+faster. This is currently a single-character demo, not multi-character input.
+
 ## Keyboard shortcuts
 
 | Key | Action |
@@ -61,7 +72,7 @@ cargo test
 
 ## Stroke data and writing practice
 
-The demo bundles one JSON file per simplified character in `data/strokes/`,
+The app bundles one JSON file per simplified character in `data/strokes/`,
 named by Unicode code point (`4f60.json` for 你). Fetch missing characters with:
 
 ```sh
@@ -89,4 +100,5 @@ come from Make Me a Hanzi / hanzi-writer-data under the Arphic Public License;
 the full text is in `data/strokes/ARPHICPL.TXT`. English glosses are derived
 from CC-CEDICT (CC BY-SA 4.0); see `data/LICENSE-CC-CEDICT`. HSK 2025 levels
 and cleaned definitions come from the HSKStory vocabulary dataset (CC BY-SA
-4.0); see `data/LICENSE-HSK-2025`.
+4.0); see `data/LICENSE-HSK-2025`. The handwriting demo uses the PP-OCRv6 tiny
+ONNX model from PaddleOCR (Apache-2.0); see `data/LICENSE-PP-OCR`.

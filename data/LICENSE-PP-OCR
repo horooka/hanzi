@@ -1,0 +1,13 @@
+PP-OCRv6 tiny recognition model
+================================
+
+The handwriting recognizer uses the PP-OCRv6 tiny ONNX model and its
+PaddleOCR inference configuration.
+
+  Source:  https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx
+  Project: https://github.com/PaddlePaddle/PaddleOCR
+  License: Apache License 2.0
+           https://www.apache.org/licenses/LICENSE-2.0
+
+The model and dictionary are bundled under data/handwriting/ for offline
+inference. PaddleOCR and PP-OCRv6 are Copyright their respective authors.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch stroke-order data for the demo deck.
+"""Fetch stroke-order data for the deck.
 
 Data comes from hanzi-writer-data / Make Me a Hanzi:
 

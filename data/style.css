@@ -377,3 +377,24 @@
 .xlarge .review-stage.writing-stage {
   min-height: 0;
 }
+
+/* Handwriting search demo. */
+.handwriting-canvas {
+  min-width: 320px;
+  min-height: 320px;
+  border-radius: 16px;
+  color: @card_fg_color;
+}
+
+.handwriting-candidate {
+  font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Noto Sans SC", sans-serif;
+  font-size: 26px;
+  min-width: 52px;
+  min-height: 52px;
+  padding: 0;
+  border-radius: 12px;
+}
+
+.handwriting-candidate:hover {
+  background-color: alpha(@accent_bg_color, 0.12);
+}

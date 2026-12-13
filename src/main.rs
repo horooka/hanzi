@@ -1,5 +1,6 @@
 mod audio;
 mod db;
+mod handwriting;
 mod pinyin;
 mod strokes;
 mod ui;

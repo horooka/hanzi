@@ -5,7 +5,6 @@ Sources:
   * ``tools/hsk30-2025-chars.txt``      recognition characters, readings, levels
   * HSK 3.0 2025 word list (CSV)        words, pinyin, levels, glosses
   * CC-CEDICT                           glosses and traditional forms for characters
-  * ``tools/legacy-ids.json``           entry IDs from the 2021 deck
 
 Run:
 
@@ -16,8 +15,8 @@ Run:
 
 The output ``data/vocab.json`` is embedded in the app.  Custom groups and
 mastery live in SQLite, so re-running this script never touches them.  IDs
-from the previous deck are reused by simplified form, which keeps existing
-mastery when words move between levels.
+already present in the previous output are reused by simplified form, which
+keeps existing mastery when entries move between groups.
 """
 
 from __future__ import annotations
@@ -32,7 +31,6 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CHARS = ROOT / "tools" / "hsk30-2025-chars.txt"
-LEGACY_IDS = ROOT / "tools" / "legacy-ids.json"
 OUTPUT = ROOT / "data" / "vocab.json"
 
 CJK = re.compile(r"[\u4e00-\u9fff]")
@@ -354,20 +352,13 @@ def pick_cedict(
 
 
 class IdAllocator:
-    """Reuse IDs from the 2021 deck, then generate stable pinyin IDs."""
+    """Generate stable pinyin IDs for new entries."""
 
-    def __init__(self, legacy: dict[str, str]) -> None:
-        self.legacy = legacy
-        self.used: set[str] = set(legacy.values())
-        self.reused = 0
+    def __init__(self) -> None:
+        self.used: set[str] = set()
         self.generated = 0
 
     def for_entry(self, simplified: str, pinyin: str, is_word: bool) -> str:
-        legacy = self.legacy.get(simplified)
-        if legacy is not None:
-            self.reused += 1
-            return legacy
-
         base = pinyin.replace(" ", "-") if is_word else pinyin
         candidate = base
         if candidate in self.used:
@@ -415,7 +406,6 @@ def main() -> int:
     parser.add_argument("--words-csv", type=pathlib.Path, required=True)
     parser.add_argument("--chars", type=pathlib.Path, default=CHARS)
     parser.add_argument("--cedict", type=pathlib.Path, required=True)
-    parser.add_argument("--legacy-ids", type=pathlib.Path, default=LEGACY_IDS)
     parser.add_argument("--previous", type=pathlib.Path, default=OUTPUT)
     parser.add_argument("--levels", default="1-7")
     parser.add_argument("--version", type=int, default=11)
@@ -429,18 +419,13 @@ def main() -> int:
         return 1
 
     cedict = load_cedict(args.cedict)
-    legacy = (
-        json.loads(args.legacy_ids.read_text(encoding="utf-8"))
-        if args.legacy_ids.exists()
-        else {}
-    )
     previous: dict[str, dict] = {}
     if args.previous.exists():
         previous_file = json.loads(args.previous.read_text(encoding="utf-8"))
         previous = {
             entry["simplified"]: entry for entry in previous_file.get("entries", [])
         }
-    allocator = IdAllocator(legacy)
+    allocator = IdAllocator()
     allocator.used.update(entry["id"] for entry in previous.values())
     previous_reused = 0
 
@@ -645,7 +630,7 @@ def main() -> int:
     print(f"entries: {len(entries)}, groups: {len(groups)}")
     print(
         f"previous entries reused: {previous_reused}; "
-        f"IDs from legacy map: {allocator.reused}, generated: {allocator.generated}"
+        f"new IDs generated: {allocator.generated}"
     )
     print(f"distinct meanings: {len(set(meanings))}")
     print(f"longest meaning: {max(len(meaning) for meaning in meanings)} chars")

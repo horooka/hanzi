@@ -18,7 +18,7 @@ Run:
     python tools/build_hsk30_chars.py \
       --words-csv /tmp/hsk30-2025.csv \
       --chars-tsv /tmp/hanzi_recognition.tsv \
-      --curated tools/hsk30-1-3-chars.txt \
+      --curated tools/hsk30-curated-chars.txt \
       --output tools/hsk30-2025-chars.txt
 """
 
@@ -31,7 +31,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CURATED = ROOT / "tools" / "hsk30-1-3-chars.txt"
+CURATED = ROOT / "tools" / "hsk30-curated-chars.txt"
 OUTPUT = ROOT / "tools" / "hsk30-2025-chars.txt"
 
 CJK = re.compile(r"[\u4e00-\u9fff]")
