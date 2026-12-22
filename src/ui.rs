@@ -2390,7 +2390,7 @@ fn show_about(parent: &adw::ApplicationWindow) {
         .application_name("Hanzi")
         .application_icon(APP_ID)
         .developer_name("horooka")
-        .version("0.1.0")
+        .version("0.2.0")
         .website("https://github.com/horooka/hanzi")
         .license_type(gtk::License::MitX11)
         .developers(["horooka"])

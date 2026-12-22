@@ -18,6 +18,19 @@ fn collect_files(dir: &Path, base: &Path, out: &mut Vec<String>) {
             if rel.ends_with(".gresource.xml") {
                 continue;
             }
+            // License and attribution files are installed by the Flatpak
+            // manifest under share/licenses and do not need to be embedded in
+            // the application binary.
+            let file_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            if file_name.starts_with("LICENSE")
+                || file_name == "ARPHICPL.TXT"
+                || file_name == "README.md"
+            {
+                continue;
+            }
             // Keep the scalable SVG out of the GResource: some development
             // machines have no gdk-pixbuf SVG loader, and GTK prefers the
             // scalable icon over the PNG fallbacks. The SVG is still installed

@@ -16,6 +16,8 @@ The deck follows the HSK 3.0 2025 syllabus and covers levels 1–9:
 
 ![Writing and custom groups](screenshots/writing-and-custom-groups.png)
 
+![Search via pinyin or hanzi characters](screenshots/search.png)
+
 ![Handwriting search](screenshots/search-handwriting.png)
 
 ## Requirements
