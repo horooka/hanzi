@@ -69,6 +69,27 @@ pub struct GroupSummary {
     pub mastery: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compare {
+    Greater,
+    Less,
+    Equal,
+    LessEqual,
+    GreaterEqual,
+}
+
+impl Compare {
+    pub fn as_i64(self) -> i64 {
+        match self {
+            Compare::Greater => 0,
+            Compare::Less => 1,
+            Compare::Equal => 2,
+            Compare::LessEqual => 3,
+            Compare::GreaterEqual => 4,
+        }
+    }
+}
+
 /// Mastery thresholds: both quiz and writing counts must reach a step.
 /// 1, 2, 3, 5, 8 correct each -> levels 1-5.
 pub fn level_from_counts(quiz: i64, write: i64) -> u8 {
@@ -436,6 +457,14 @@ impl Db {
     }
 
     pub fn create_custom_group(&self, name: &str) -> Result<String> {
+        self.create_custom_group_with_entries(name, &[])
+    }
+
+    pub fn create_custom_group_with_entries(
+        &self,
+        name: &str,
+        vocab_ids: &[String],
+    ) -> Result<String> {
         let id = format!(
             "custom-{}",
             SystemTime::now()
@@ -448,10 +477,19 @@ impl Db {
             [],
             |row| row.get(0),
         )?;
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO custom_groups (id, name, position) VALUES (?1, ?2, ?3)",
             params![id, name, position],
         )?;
+        for (index, vocab_id) in vocab_ids.iter().enumerate() {
+            tx.execute(
+                "INSERT OR IGNORE INTO custom_group_entries (group_id, vocab_id, position)
+                 VALUES (?1, ?2, ?3)",
+                params![id, vocab_id, index as i64],
+            )?;
+        }
+        tx.commit()?;
         Ok(id)
     }
 
@@ -542,9 +580,11 @@ impl Db {
         query: &str,
         limit: usize,
         within_group: Option<&str>,
+        mastery: Option<(Compare, u8)>,
+        length: Option<(Compare, u8)>,
     ) -> Result<Vec<VocabEntry>> {
         let raw = query.trim().to_lowercase();
-        if raw.is_empty() {
+        if raw.is_empty() && within_group.is_none() && mastery.is_none() && length.is_none() {
             return Ok(Vec::new());
         }
         // Pinyin is stored with tone numbers and spaces ("ni3 hao3"). Build a
@@ -555,21 +595,39 @@ impl Db {
             .map(|c| if c == 'ü' { 'v' } else { c })
             .collect();
 
+        let (mastery_threshold, mastery_op) = match mastery {
+            Some((compare, level)) => (Some(i64::from(level.min(5))), compare.as_i64()),
+            None => (None, 0),
+        };
+        let (length_threshold, length_op) = match length {
+            Some((compare, level)) => (Some(i64::from(level)), compare.as_i64()),
+            None => (None, 0),
+        };
+
         let allow_meaning = raw.chars().count() >= 3;
         let compact_match = compact.chars().count() >= 3;
         let mut statement = self.conn.prepare(
             r#"
             WITH searchable AS (
-                SELECT id, simplified, traditional, pinyin, meaning, hsk,
-                       lower(simplified) AS simp_l,
-                       lower(traditional) AS trad_l,
-                       lower(pinyin) AS pinyin_l,
-                       lower(meaning) AS meaning_l,
-                       lower(replace(replace(replace(replace(replace(replace(pinyin,
-                           '1',''),'2',''),'3',''),'4',''),'5',''), ' ', '')) AS pinyin_compact
-                FROM vocab
+                SELECT v.id, v.simplified, v.traditional, v.pinyin, v.meaning, v.hsk,
+                       lower(v.simplified) AS simp_l,
+                       lower(v.traditional) AS trad_l,
+                       lower(v.pinyin) AS pinyin_l,
+                       lower(v.meaning) AS meaning_l,
+                       lower(replace(replace(replace(replace(replace(replace(v.pinyin,
+                           '1',''),'2',''),'3',''),'4',''),'5',''), ' ', '')) AS pinyin_compact,
+                       CASE
+                           WHEN MIN(COALESCE(m.quiz_correct, 0), COALESCE(m.write_correct, 0)) >= 8 THEN 5
+                           WHEN MIN(COALESCE(m.quiz_correct, 0), COALESCE(m.write_correct, 0)) >= 5 THEN 4
+                           WHEN MIN(COALESCE(m.quiz_correct, 0), COALESCE(m.write_correct, 0)) >= 3 THEN 3
+                           WHEN MIN(COALESCE(m.quiz_correct, 0), COALESCE(m.write_correct, 0)) >= 2 THEN 2
+                           WHEN MIN(COALESCE(m.quiz_correct, 0), COALESCE(m.write_correct, 0)) >= 1 THEN 1
+                           ELSE 0
+                       END AS mastery_level
+                FROM vocab v
+                LEFT JOIN mastery m ON m.vocab_id = v.id
                 WHERE ?6 IS NULL
-                   OR id IN (
+                   OR v.id IN (
                        SELECT vocab_id FROM group_entries WHERE group_id = ?6
                        UNION ALL
                        SELECT vocab_id FROM custom_group_entries WHERE group_id = ?6
@@ -577,7 +635,8 @@ impl Db {
             )
             SELECT id, simplified, traditional, pinyin, meaning, hsk
             FROM searchable
-            WHERE instr(simp_l, ?1) > 0
+            WHERE (?1 = ''
+               OR instr(simp_l, ?1) > 0
                OR instr(trad_l, ?1) > 0
                OR (?4 = 1 AND instr(meaning_l, ?1) > 0)
                OR EXISTS (
@@ -585,7 +644,25 @@ impl Db {
                    WHERE sy.vocab_id = searchable.id
                      AND (sy.key = ?1 OR sy.key LIKE ?1 || '%')
                )
-               OR (?5 = 1 AND instr(pinyin_compact, ?2) > 0)
+               OR (?5 = 1 AND instr(pinyin_compact, ?2) > 0))
+              AND (?7 IS NULL
+                   OR CASE ?8
+                       WHEN 0 THEN mastery_level > ?7
+                       WHEN 1 THEN mastery_level < ?7
+                       WHEN 2 THEN mastery_level = ?7
+                       WHEN 3 THEN mastery_level <= ?7
+                       WHEN 4 THEN mastery_level >= ?7
+                       ELSE 0
+                   END)
+              AND (?9 IS NULL
+                    OR CASE ?10
+                       WHEN 0 THEN length(simplified) > ?9
+                       WHEN 1 THEN length(simplified) < ?9
+                       WHEN 2 THEN length(simplified) = ?9
+                       WHEN 3 THEN length(simplified) <= ?9
+                       WHEN 4 THEN length(simplified) >= ?9
+                       ELSE 0
+                    END)
             ORDER BY
                 CASE
                     WHEN simp_l = ?1 THEN 0
@@ -610,6 +687,10 @@ impl Db {
                 allow_meaning as i64,
                 compact_match as i64,
                 within_group,
+                mastery_threshold,
+                mastery_op,
+                length_threshold,
+                length_op,
             ],
             |row| {
                 Ok(VocabEntry {
@@ -711,22 +792,67 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, vocab_id);
 
-        let ai = db.search_entries("ai", 20, None).expect("pinyin search");
+        // Length filters count hanzi characters in the simplified form.
+        let length1 = db
+            .search_entries("爱", 20, None, None, Some((Compare::Equal, 1)))
+            .expect("length 1 filter");
+        assert!(!length1.is_empty());
+        assert!(length1
+            .iter()
+            .all(|entry| entry.simplified.chars().count() == 1));
+        assert!(length1.iter().any(|entry| entry.simplified == "爱"));
+        let length2 = db
+            .search_entries("爱", 20, None, None, Some((Compare::Equal, 2)))
+            .expect("length 2 filter");
+        assert!(!length2.is_empty());
+        assert!(length2
+            .iter()
+            .all(|entry| entry.simplified.chars().count() == 2));
+        let length_gt1 = db
+            .search_entries("爱", 20, None, None, Some((Compare::Greater, 1)))
+            .expect("length greater filter");
+        assert!(!length_gt1.is_empty());
+        assert!(length_gt1
+            .iter()
+            .all(|entry| entry.simplified.chars().count() > 1));
+
+        // An empty query is allowed for filter-only browsing, but not without
+        // a group/mastery/length filter.
+        assert!(db
+            .search_entries("", 20, None, None, None)
+            .expect("empty search without filters")
+            .is_empty());
+        let browsed = db
+            .search_entries("", 20, None, None, Some((Compare::Equal, 1)))
+            .expect("browse by length");
+        assert!(!browsed.is_empty());
+        assert!(browsed
+            .iter()
+            .all(|entry| entry.simplified.chars().count() == 1));
+        let group_browsed = db
+            .search_entries("", 20, Some(&group_id), None, None)
+            .expect("browse group");
+        assert_eq!(group_browsed.len(), 1);
+        assert_eq!(group_browsed[0].id, vocab_id);
+
+        let ai = db
+            .search_entries("ai", 20, None, None, None)
+            .expect("pinyin search");
         assert!(ai.iter().any(|entry| entry.simplified == "爱"));
         assert!(!ai.iter().any(|entry| entry.simplified == "买"));
         assert!(db
-            .search_entries("爱", 20, None)
+            .search_entries("爱", 20, None, None, None)
             .expect("character search")
             .iter()
             .any(|entry| entry.simplified == "爱"));
         assert!(db
-            .search_entries("love", 20, None)
+            .search_entries("love", 20, None, None, None)
             .expect("meaning search")
             .iter()
             .any(|entry| entry.meaning.contains("love")));
 
         let scoped = db
-            .search_entries("love", 20, Some(&group_id))
+            .search_entries("love", 20, Some(&group_id), None, None)
             .expect("custom group search");
         assert_eq!(scoped.len(), 1);
         assert_eq!(scoped[0].id, vocab_id);
@@ -738,10 +864,21 @@ mod tests {
             .map(|entry| entry.id)
             .collect();
         let scoped = db
-            .search_entries("ai", 20, Some("hsk30-level-1"))
+            .search_entries("ai", 20, Some("hsk30-level-1"), None, None)
             .expect("built-in group search");
         assert!(!scoped.is_empty());
         assert!(scoped.iter().all(|entry| level1_ids.contains(&entry.id)));
+
+        // Mastery filters use the same level thresholds as the UI (0-5) and
+        // include entries with no mastery rows when filtering for level 0.
+        let level1_scoped = db
+            .search_entries("爱", 20, Some(&group_id), Some((Compare::Equal, 1)), None)
+            .expect("mastery level 1 filter");
+        assert!(level1_scoped.is_empty());
+        let level0_scoped = db
+            .search_entries("爱", 20, Some(&group_id), Some((Compare::Equal, 0)), None)
+            .expect("mastery level 0 filter");
+        assert_eq!(level0_scoped.len(), 1);
 
         let summary = db
             .groups()
@@ -756,12 +893,40 @@ mod tests {
         assert_eq!(db.record_write_correct(&vocab_id).expect("write"), 1);
         assert_eq!(db.mastery_level(&vocab_id).expect("level"), 1);
         assert_eq!(db.group_mastery(&group_id).expect("group level"), 1);
+        assert_eq!(
+            db.search_entries("爱", 20, Some(&group_id), Some((Compare::Equal, 1)), None,)
+                .expect("mastery level 1 filter")
+                .len(),
+            1
+        );
+        assert!(db
+            .search_entries("爱", 20, Some(&group_id), Some((Compare::Greater, 1)), None,)
+            .expect("mastery greater filter")
+            .is_empty());
+        for compare in [Compare::LessEqual, Compare::GreaterEqual] {
+            assert_eq!(
+                db.search_entries("爱", 20, Some(&group_id), Some((compare, 1)), None,)
+                    .expect("inclusive mastery filter")
+                    .len(),
+                1
+            );
+        }
+        assert!(db
+            .search_entries("爱", 20, Some(&group_id), Some((Compare::Less, 1)), None)
+            .expect("mastery less filter")
+            .is_empty());
 
         assert_eq!(db.record_quiz_wrong(&vocab_id).expect("quiz wrong"), 0);
         assert_eq!(db.record_quiz_wrong(&vocab_id).expect("quiz floor"), 0);
         assert_eq!(db.record_quiz_correct(&vocab_id).expect("quiz again"), 1);
         assert_eq!(db.record_write_wrong(&vocab_id).expect("write wrong"), 0);
         assert_eq!(db.mastery_level(&vocab_id).expect("level after"), 0);
+        assert_eq!(
+            db.search_entries("爱", 20, Some(&group_id), Some((Compare::Equal, 0)), None,)
+                .expect("mastery level 0 filter")
+                .len(),
+            1
+        );
 
         assert!(db
             .remove_from_custom_group(&group_id, &vocab_id)
@@ -782,6 +947,12 @@ mod tests {
                 .count,
             0
         );
+
+        let bulk_id = db
+            .create_custom_group_with_entries("Bulk group", std::slice::from_ref(&vocab_id))
+            .expect("create group with entries");
+        assert_eq!(db.group_entries(&bulk_id).expect("bulk entries").len(), 1);
+        assert!(db.delete_custom_group(&bulk_id).expect("delete bulk"));
 
         assert!(db.delete_custom_group(&group_id).expect("delete"));
         assert!(db

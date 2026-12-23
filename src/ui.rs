@@ -11,13 +11,15 @@ use gtk::{
 };
 
 use crate::audio::Audio;
-use crate::db::{Db, GroupSummary, VocabEntry};
+use crate::db::{Compare, Db, GroupSummary, VocabEntry};
 use crate::handwriting::{HandwritingPad, HandwritingRecognizer};
 use crate::strokes::Point;
 use crate::writing::WritingPad;
 use crate::APP_ID;
 
 const GROUP_PAGE_CHUNK: usize = 200;
+const SEARCH_RESULT_CHUNK: usize = 50;
+const SEARCH_RESULT_LIMIT: usize = 100_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -131,8 +133,18 @@ struct Ui {
     custom_group_box: gtk::Box,
     search_entry: gtk::SearchEntry,
     search_draw_button: gtk::Button,
-    search_filter_check: gtk::CheckButton,
-    search_filter_row: gtk::Box,
+    search_within_group_check: gtk::CheckButton,
+    search_mastery_dropdown: gtk::DropDown,
+    search_mastery_spin: gtk::SpinButton,
+    search_length_dropdown: gtk::DropDown,
+    search_length_spin: gtk::SpinButton,
+    search_filter_list: gtk::Box,
+    search_scroll: gtk::ScrolledWindow,
+    search_matches: RefCell<Vec<VocabEntry>>,
+    search_next_result: Cell<usize>,
+    search_loading: Cell<bool>,
+    search_save_button: gtk::Button,
+    search_save_status: gtk::Label,
     search_results: gtk::Box,
     search_return: RefCell<Option<String>>,
     handwriting_pad: Rc<HandwritingPad>,
@@ -200,16 +212,76 @@ pub fn build(app: &adw::Application) {
     search_draw_button.add_css_class("flat");
     search_draw_button.set_tooltip_text(Some("Handwriting search"));
 
-    let search_filter_check = gtk::CheckButton::with_label("Search within group");
-    search_filter_check.set_halign(gtk::Align::Center);
-    search_filter_check.add_css_class("search-filter-check");
+    let search_within_group_check = gtk::CheckButton::with_label("Search within group");
+    search_within_group_check.set_halign(gtk::Align::Center);
+    search_within_group_check.add_css_class("search-filter-check");
 
-    let search_filter_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    search_filter_row.set_halign(gtk::Align::Center);
-    search_filter_row.set_margin_top(12);
-    search_filter_row.set_margin_bottom(4);
-    search_filter_row.append(&search_filter_check);
-    search_filter_row.set_visible(false);
+    let search_mastery_dropdown = gtk::DropDown::from_strings(&["Any", ">", "<", "=", "≤", "≥"]);
+    search_mastery_dropdown.set_halign(gtk::Align::Center);
+    search_mastery_dropdown.set_tooltip_text(Some("Filter by entry mastery level"));
+
+    let search_mastery_spin = gtk::SpinButton::with_range(0.0, 5.0, 1.0);
+    search_mastery_spin.set_halign(gtk::Align::Center);
+    search_mastery_spin.set_numeric(true);
+    search_mastery_spin.set_width_chars(2);
+    search_mastery_spin.set_tooltip_text(Some("Mastery level (0–5)"));
+    search_mastery_spin.set_value(0.0);
+    search_mastery_spin.set_sensitive(false);
+
+    let search_mastery_label = gtk::Label::new(Some("Mastery"));
+    search_mastery_label.add_css_class("search-filter-label");
+
+    let search_mastery_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    search_mastery_row.set_halign(gtk::Align::Center);
+    search_mastery_row.append(&search_mastery_label);
+    search_mastery_row.append(&search_mastery_dropdown);
+    search_mastery_row.append(&search_mastery_spin);
+
+    let search_length_dropdown = gtk::DropDown::from_strings(&["Any", ">", "<", "=", "≤", "≥"]);
+    search_length_dropdown.set_halign(gtk::Align::Center);
+    search_length_dropdown.set_tooltip_text(Some("Filter by number of hanzi characters"));
+
+    let search_length_spin = gtk::SpinButton::with_range(1.0, 4.0, 1.0);
+    search_length_spin.set_halign(gtk::Align::Center);
+    search_length_spin.set_numeric(true);
+    search_length_spin.set_width_chars(2);
+    search_length_spin.set_tooltip_text(Some("Number of characters (1–4)"));
+    search_length_spin.set_value(1.0);
+    search_length_spin.set_sensitive(false);
+
+    let search_length_label = gtk::Label::new(Some("Length"));
+    search_length_label.add_css_class("search-filter-label");
+
+    let search_length_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    search_length_row.set_halign(gtk::Align::Center);
+    search_length_row.append(&search_length_label);
+    search_length_row.append(&search_length_dropdown);
+    search_length_row.append(&search_length_spin);
+
+    let search_save_button = gtk::Button::with_label("Save as group");
+    search_save_button.add_css_class("flat");
+    search_save_button.add_css_class("pill");
+    search_save_button.set_halign(gtk::Align::Center);
+    search_save_button.set_tooltip_text(Some("Save the matching entries as a custom group"));
+    search_save_button.set_sensitive(false);
+
+    let search_save_status = gtk::Label::new(None);
+    search_save_status.add_css_class("dim-label");
+    search_save_status.set_halign(gtk::Align::Center);
+    search_save_status.set_wrap(true);
+    search_save_status.set_visible(false);
+
+    let search_filter_list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    search_filter_list.add_css_class("search-filters");
+    search_filter_list.set_halign(gtk::Align::Center);
+    search_filter_list.set_margin_top(10);
+    search_filter_list.set_margin_bottom(4);
+    search_filter_list.append(&search_within_group_check);
+    search_filter_list.append(&search_mastery_row);
+    search_filter_list.append(&search_length_row);
+    search_filter_list.append(&search_save_button);
+    search_filter_list.append(&search_save_status);
+    search_filter_list.set_visible(false);
 
     let search_results = gtk::Box::new(gtk::Orientation::Vertical, 2);
     search_results.set_halign(gtk::Align::Center);
@@ -227,7 +299,7 @@ pub fn build(app: &adw::Application) {
 
     let search_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     search_page.set_vexpand(true);
-    search_page.append(&search_filter_row);
+    search_page.append(&search_filter_list);
     search_page.append(&search_root);
 
     let handwriting_pad = HandwritingPad::new();
@@ -519,8 +591,18 @@ pub fn build(app: &adw::Application) {
         custom_group_box,
         search_entry: search_entry.clone(),
         search_draw_button: search_draw_button.clone(),
-        search_filter_check: search_filter_check.clone(),
-        search_filter_row: search_filter_row.clone(),
+        search_within_group_check: search_within_group_check.clone(),
+        search_mastery_dropdown: search_mastery_dropdown.clone(),
+        search_mastery_spin: search_mastery_spin.clone(),
+        search_length_dropdown: search_length_dropdown.clone(),
+        search_length_spin: search_length_spin.clone(),
+        search_filter_list: search_filter_list.clone(),
+        search_scroll: search_root.clone(),
+        search_matches: RefCell::new(Vec::new()),
+        search_next_result: Cell::new(0),
+        search_loading: Cell::new(false),
+        search_save_button: search_save_button.clone(),
+        search_save_status,
         search_results,
         search_return: RefCell::new(None),
         handwriting_pad: handwriting_pad.clone(),
@@ -652,12 +734,76 @@ pub fn build(app: &adw::Application) {
     }
     {
         let weak = Rc::downgrade(&ui);
-        ui.search_filter_check.connect_toggled(move |_| {
+        ui.search_within_group_check.connect_toggled(move |_| {
             if let Some(ui) = weak.upgrade() {
                 ui.search_changed();
                 ui.search_entry.grab_focus();
             }
         });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.search_mastery_dropdown
+            .connect_selected_item_notify(move |dropdown| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.search_mastery_spin
+                        .set_sensitive(dropdown.selected() != 0);
+                    ui.search_changed();
+                }
+            });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.search_mastery_spin.connect_value_changed(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.search_changed();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.search_length_dropdown
+            .connect_selected_item_notify(move |dropdown| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.search_length_spin
+                        .set_sensitive(dropdown.selected() != 0);
+                    ui.search_changed();
+                }
+            });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.search_length_spin.connect_value_changed(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.search_changed();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.search_save_button.connect_clicked(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.open_save_group_dialog();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.search_scroll
+            .vadjustment()
+            .connect_value_changed(move |adj| {
+                if let Some(ui) = weak.upgrade() {
+                    if ui.stack.visible_child_name().as_deref() == Some("search")
+                        && adj.page_size() > 0.0
+                        && adj.upper() > adj.page_size() + 1.0
+                    {
+                        let remaining = adj.upper() - adj.page_size() - adj.value();
+                        if remaining <= 240.0 {
+                            ui.load_more_search_results();
+                        }
+                    }
+                }
+            });
     }
     {
         let weak = Rc::downgrade(&ui);
@@ -1447,6 +1593,9 @@ impl Ui {
         match page.as_str() {
             "search" => {
                 self.search_entry.set_text("");
+                if self.stack.visible_child_name().as_deref() == Some("search") {
+                    self.leave_search();
+                }
             },
             "group" => {
                 self.show_groups();
@@ -1809,25 +1958,76 @@ impl Ui {
             let can_search = matches!(previous.as_str(), "groups" | "group" | "summary");
             self.search_entry.set_visible(can_search);
             self.search_draw_button.set_visible(can_search);
+            self.search_matches.borrow_mut().clear();
+            self.search_next_result.set(0);
+            self.search_loading.set(false);
+            self.search_save_button.set_sensitive(false);
+            self.search_save_status.set_visible(false);
         }
+    }
+
+    fn search_mastery_filter(&self) -> Option<(Compare, u8)> {
+        let compare = match self.search_mastery_dropdown.selected() {
+            1 => Compare::Greater,
+            2 => Compare::Less,
+            3 => Compare::Equal,
+            4 => Compare::LessEqual,
+            5 => Compare::GreaterEqual,
+            _ => return None,
+        };
+        Some((
+            compare,
+            self.search_mastery_spin.value_as_int().clamp(0, 5) as u8,
+        ))
+    }
+
+    fn search_length_filter(&self) -> Option<(Compare, u8)> {
+        let compare = match self.search_length_dropdown.selected() {
+            1 => Compare::Greater,
+            2 => Compare::Less,
+            3 => Compare::Equal,
+            4 => Compare::LessEqual,
+            5 => Compare::GreaterEqual,
+            _ => return None,
+        };
+        Some((
+            compare,
+            self.search_length_spin.value_as_int().clamp(1, 4) as u8,
+        ))
     }
 
     fn search_changed(self: &Rc<Self>) {
         while let Some(child) = self.search_results.first_child() {
             self.search_results.remove(&child);
         }
+        self.search_save_status.set_visible(false);
 
         let has_group = self.current_group.borrow().is_some();
-        self.search_filter_row.set_visible(has_group);
-        if !has_group && self.search_filter_check.is_active() {
+        self.search_filter_list.set_visible(true);
+        self.search_within_group_check.set_visible(has_group);
+        if !has_group && self.search_within_group_check.is_active() {
             // The toggled signal re-enters with the filter disabled; let that
             // run finish the search instead of appending results twice.
-            self.search_filter_check.set_active(false);
+            self.search_within_group_check.set_active(false);
             return;
         }
 
         let query = self.search_entry.text();
-        if query.trim().is_empty() {
+        let within_group = if self.search_within_group_check.is_active() {
+            if let Some(group) = self.current_group.borrow().clone() {
+                Some(group.id)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let mastery_filter = self.search_mastery_filter();
+        let length_filter = self.search_length_filter();
+        let empty_query = query.trim().is_empty();
+        let has_filter =
+            within_group.is_some() || mastery_filter.is_some() || length_filter.is_some();
+        if empty_query && !has_filter {
             self.leave_search();
             return;
         }
@@ -1846,65 +2046,242 @@ impl Ui {
             self.search_draw_button.set_visible(true);
         }
 
-        let within_group = if self.search_filter_check.is_active() {
-            if let Some(group) = self.current_group.borrow().clone() {
-                Some(group.id)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
         let entries = self
             .db
-            .search_entries(query.as_str(), 20, within_group.as_deref())
+            .search_entries(
+                query.as_str(),
+                SEARCH_RESULT_LIMIT,
+                within_group.as_deref(),
+                mastery_filter,
+                length_filter,
+            )
             .unwrap_or_default();
-        if entries.is_empty() {
+        let count = entries.len();
+        self.search_matches.replace(entries);
+        self.search_next_result.set(0);
+        self.search_loading.set(false);
+        self.search_save_button.set_sensitive(count > 0);
+        if count == 0 {
             let empty = gtk::Label::new(Some("No matches."));
             empty.add_css_class("dim-label");
             empty.set_halign(gtk::Align::Center);
             empty.set_margin_top(24);
             self.search_results.append(&empty);
-        } else {
-            for entry in entries {
-                let button = gtk::Button::new();
-                button.add_css_class("flat");
-                button.add_css_class("search-result");
-                button.set_halign(gtk::Align::Fill);
+            return;
+        }
+        self.append_search_chunk();
+        self.schedule_search_page_fill();
+    }
 
-                let glyph = gtk::Label::new(Some(&entry.simplified));
-                glyph.add_css_class("search-glyph");
-                glyph.set_valign(gtk::Align::Center);
+    fn append_search_chunk(self: &Rc<Self>) {
+        let total = self.search_matches.borrow().len();
+        let start = self.search_next_result.get();
+        if start >= total {
+            return;
+        }
+        let end = (start + SEARCH_RESULT_CHUNK).min(total);
+        self.search_next_result.set(end);
+        let chunk: Vec<VocabEntry> = self.search_matches.borrow()[start..end].to_vec();
+        for entry in chunk {
+            let button = gtk::Button::new();
+            button.add_css_class("flat");
+            button.add_css_class("search-result");
+            button.set_halign(gtk::Align::Fill);
 
-                let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
-                text.set_hexpand(true);
-                let pinyin = gtk::Label::new(Some(&entry.display_pinyin()));
-                pinyin.add_css_class("search-pinyin");
-                pinyin.set_halign(gtk::Align::Start);
-                let meaning = gtk::Label::new(Some(&entry.meaning));
-                meaning.add_css_class("dim-label");
-                meaning.set_halign(gtk::Align::Start);
-                meaning.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                meaning.set_max_width_chars(42);
-                text.append(&pinyin);
-                text.append(&meaning);
+            let glyph = gtk::Label::new(Some(&entry.simplified));
+            glyph.add_css_class("search-glyph");
+            glyph.set_valign(gtk::Align::Center);
 
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-                row.append(&glyph);
-                row.append(&text);
-                button.set_child(Some(&row));
+            let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            text.set_hexpand(true);
+            let pinyin = gtk::Label::new(Some(&entry.display_pinyin()));
+            pinyin.add_css_class("search-pinyin");
+            pinyin.set_halign(gtk::Align::Start);
+            let meaning = gtk::Label::new(Some(&entry.meaning));
+            meaning.add_css_class("dim-label");
+            meaning.set_halign(gtk::Align::Start);
+            meaning.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            meaning.set_max_width_chars(42);
+            text.append(&pinyin);
+            text.append(&meaning);
 
-                let weak = Rc::downgrade(self);
-                let picked = entry.clone();
-                button.connect_clicked(move |_| {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.start_single(picked.clone());
-                        ui.search_entry.set_text("");
-                    }
-                });
-                self.search_results.append(&button);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            row.append(&glyph);
+            row.append(&text);
+            button.set_child(Some(&row));
+
+            let weak = Rc::downgrade(self);
+            let picked = entry.clone();
+            button.connect_clicked(move |_| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.start_single(picked.clone());
+                    ui.search_entry.set_text("");
+                }
+            });
+            self.search_results.append(&button);
+        }
+    }
+
+    fn load_more_search_results(self: &Rc<Self>) {
+        if self.stack.visible_child_name().as_deref() != Some("search") {
+            return;
+        }
+        if self.search_loading.replace(true) {
+            return;
+        }
+        self.append_search_chunk();
+        self.search_loading.set(false);
+        self.schedule_search_page_fill();
+    }
+
+    fn schedule_search_page_fill(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if ui.stack.visible_child_name().as_deref() != Some("search") {
+                return;
+            }
+            let has_more = {
+                let total = ui.search_matches.borrow().len();
+                ui.search_next_result.get() < total
+            };
+            if !has_more {
+                return;
+            }
+            let adj = ui.search_scroll.vadjustment();
+            if adj.page_size() > 0.0 && adj.upper() <= adj.page_size() + 1.0 {
+                ui.load_more_search_results();
+            }
+        });
+    }
+
+    fn compare_label(compare: Compare) -> &'static str {
+        match compare {
+            Compare::Greater => ">",
+            Compare::Less => "<",
+            Compare::Equal => "=",
+            Compare::LessEqual => "≤",
+            Compare::GreaterEqual => "≥",
+        }
+    }
+
+    fn default_search_group_name(&self) -> String {
+        let mut parts = Vec::new();
+        if self.search_within_group_check.is_active() {
+            if let Some(group) = self.current_group.borrow().as_ref() {
+                parts.push(group.name.clone());
             }
         }
+        let query = self.search_entry.text().trim().to_string();
+        if !query.is_empty() {
+            parts.push(format!("“{query}”"));
+        }
+        if let Some((compare, level)) = self.search_mastery_filter() {
+            parts.push(format!(
+                "Mastery {} {}",
+                Self::compare_label(compare),
+                level
+            ));
+        }
+        if let Some((compare, length)) = self.search_length_filter() {
+            parts.push(format!(
+                "Length {} {}",
+                Self::compare_label(compare),
+                length
+            ));
+        }
+        if parts.is_empty() {
+            "Filtered group".to_string()
+        } else {
+            parts.join(" · ")
+        }
+    }
+
+    fn open_save_group_dialog(self: &Rc<Self>) {
+        let total = self.search_matches.borrow().len();
+        if total == 0 {
+            return;
+        }
+        let ids: Vec<String> = self
+            .search_matches
+            .borrow()
+            .iter()
+            .map(|entry| entry.id.clone())
+            .collect();
+        let default_name = self.default_search_group_name();
+
+        let dialog = adw::AlertDialog::builder()
+            .heading("Save as group")
+            .body("Save the matching entries as a custom group.")
+            .build();
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("save", "Save");
+        dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("save"));
+        dialog.set_close_response("cancel");
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        content.set_margin_top(8);
+        content.set_margin_bottom(4);
+        content.set_margin_start(8);
+        content.set_margin_end(8);
+        let name_label = gtk::Label::new(Some("Group name"));
+        name_label.add_css_class("heading");
+        name_label.set_halign(gtk::Align::Start);
+        let name_entry = gtk::Entry::new();
+        name_entry.set_text(&default_name);
+        name_entry.set_activates_default(true);
+        let max_label = gtk::Label::new(Some("Maximum entries"));
+        max_label.add_css_class("heading");
+        max_label.set_halign(gtk::Align::Start);
+        let max_spin = gtk::SpinButton::with_range(1.0, total as f64, 1.0);
+        max_spin.set_numeric(true);
+        max_spin.set_value(total as f64);
+        max_spin.set_width_chars(5);
+        max_spin.set_halign(gtk::Align::Start);
+        content.append(&name_label);
+        content.append(&name_entry);
+        content.append(&max_label);
+        content.append(&max_spin);
+        dialog.set_extra_child(Some(&content));
+
+        let ui = Rc::clone(self);
+        let name_widget = name_entry.clone();
+        let max_widget = max_spin.clone();
+        dialog.choose(
+            Some(&self.window),
+            None::<&gio::Cancellable>,
+            move |response| {
+                if response.as_str() != "save" {
+                    return;
+                }
+                let name = name_widget.text().trim().to_string();
+                let name = if name.is_empty() {
+                    default_name.clone()
+                } else {
+                    name
+                };
+                let max = (max_widget.value_as_int().max(1) as usize).min(ids.len());
+                if max == 0 {
+                    return;
+                }
+                match ui.db.create_custom_group_with_entries(&name, &ids[..max]) {
+                    Ok(_) => {
+                        ui.populate_groups();
+                        ui.search_save_status
+                            .set_text(&format!("Saved “{name}” · {max} entries."));
+                        ui.search_save_status.set_visible(true);
+                    },
+                    Err(error) => {
+                        eprintln!("hanzi: could not save group: {error:#}");
+                        ui.search_save_status.set_text("Could not save the group.");
+                        ui.search_save_status.set_visible(true);
+                    },
+                }
+            },
+        );
     }
 
     fn play_current(&self) {
